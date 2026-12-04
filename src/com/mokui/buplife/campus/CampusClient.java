@@ -17,6 +17,7 @@ import javax.crypto.spec.SecretKeySpec;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLException;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -78,7 +79,35 @@ final class CampusClient {
     }
 
     static JSONObject timetable(String token, int week) throws Failure {
-        return request("/student/curriculum", token, false, "week", Integer.toString(week));
+        return timetable(token, week, "");
+    }
+
+    static JSONObject timetable(String token, int week, String mode) throws Failure {
+        return request("/student/curriculum", token, false, "week", Integer.toString(week), "kbjcmsid", mode);
+    }
+
+    static String defaultTimetableMode(String token) throws Failure {
+        return readDefaultTimetableMode(request("/Get_sjkbms", token, false));
+    }
+
+    static String readDefaultTimetableMode(JSONObject response) throws Failure {
+        JSONArray modes = response.optJSONArray("data");
+        if (modes == null) {
+            throw new Failure("学校未返回可识别的课表时间模式。", false, false);
+        }
+        String selected = "";
+        for (int i = 0; i < modes.length(); i++) {
+            JSONObject mode = modes.optJSONObject(i);
+            if (!"1".equals(CampusData.value(mode, "mrms"))) {
+                continue;
+            }
+            String id = CampusData.value(mode, "kbjcmsid");
+            if (id.isEmpty() || (!selected.isEmpty() && !selected.equals(id))) {
+                throw new Failure("学校返回的默认课表时间模式不明确。", false, false);
+            }
+            selected = id;
+        }
+        return selected;
     }
 
     static String encodePassword(String password) throws Failure {

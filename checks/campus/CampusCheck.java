@@ -17,6 +17,7 @@ public final class CampusCheck {
         classrooms();
         grades();
         weeks();
+        timetableModes();
     }
 
     private static void auth() throws Exception {
@@ -136,6 +137,22 @@ public final class CampusCheck {
 
     private static JSONObject data(Object body) throws JSONException {
         return new JSONObject().put("code", 1).put("data", body);
+    }
+
+    private static void timetableModes() throws Exception {
+        JSONObject other = new JSONObject().put("kbjcmsid", "mode-other").put("mrms", "0");
+        JSONObject preferred = new JSONObject().put("kbjcmsid", "mode-default").put("mrms", 1);
+        JSONArray modes = new JSONArray().put(other).put(preferred);
+        require(CampusClient.readDefaultTimetableMode(data(modes)).equals("mode-default"), "school marks the default mode");
+        require(CampusClient.readDefaultTimetableMode(data(new JSONArray().put(other))).isEmpty(), "no arbitrary mode is picked");
+        require(CampusClient.readDefaultTimetableMode(data(new JSONArray())).isEmpty(), "school may offer no modes");
+        try {
+            CampusClient.readDefaultTimetableMode(data(modes.put(new JSONObject().put("kbjcmsid", "other-default").put("mrms", "1"))));
+            throw new AssertionError("Expected an ambiguous default to fail");
+        } catch (CampusClient.Failure expected) {
+            require(!expected.needsLogin, "ambiguous mode does not expire the login");
+        }
+        System.out.println("课表时间模式自查通过 · 学校默认模式、空列表和冲突");
     }
 
     private static void require(boolean result, String label) {

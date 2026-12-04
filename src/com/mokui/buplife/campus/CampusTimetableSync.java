@@ -32,7 +32,7 @@ public final class CampusTimetableSync {
     private static final String LAST_ERROR = "last_error";
     private static final String LAST_PARTIAL = "last_partial";
     private static final String ATTEMPT_FORMAT = "attempt_format";
-    private static final int READ_FORMAT = 2;
+    private static final int READ_FORMAT = 3;
     private static final String WEB_SYNC = "web_sync";
     private static final String STORE_PREFS = "timetable";
     private static final String STORE_DATA = "data";

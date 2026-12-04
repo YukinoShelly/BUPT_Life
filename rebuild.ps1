@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$BaseApk,
     [switch]$Preview,
+    [string]$PreviewKeystore,
     [switch]$CheckQrViewport,
     [string]$Keystore,
     [string]$KeyAlias
@@ -10,8 +11,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $BaseHash = '84a2da06727c4679e04816ceb54e0e773300232cb4bde750a6a04a2bdf6434af'
 $OriginalSigner = '71a72ba784f5d15c784668d136de2925fe983a271aa5f8ae27bc1f757b19cc82'
-$VersionName = '1.3.2'
-$VersionCode = 12
+$VersionName = '1.3.3'
+$VersionCode = 13
 
 function Invoke-BuildTool($File, [string[]]$Arguments) {
     & $File @Arguments
@@ -27,6 +28,7 @@ if ((Get-FileHash -LiteralPath $BaseApk -Algorithm SHA256).Hash -ne $BaseHash) {
 if ($Preview -and ($Keystore -or $KeyAlias)) {
     throw 'Preview uses its own local signing key.'
 }
+if ($PreviewKeystore -and !$Preview) { throw '-PreviewKeystore requires -Preview.' }
 if ([bool]$Keystore -ne [bool]$KeyAlias) {
     throw 'Provide both -Keystore and -KeyAlias for an in-place upgrade build.'
 }
@@ -144,7 +146,11 @@ $Apk = $AlignedApk
 $Name = "BUPTLife-$VersionName-unsigned.apk"
 $SignArgs = @()
 if ($Preview) {
-    $Keystore = Join-Path $BuildRoot 'preview-signing.p12'
+    $Keystore = if ($PreviewKeystore) {
+        (Resolve-Path -LiteralPath $PreviewKeystore).Path
+    } else {
+        Join-Path $BuildRoot 'preview-signing.p12'
+    }
     $KeyAlias = 'buptlife-preview'
     if (!(Test-Path $Keystore)) {
         Invoke-BuildTool (Join-Path $Jdk 'bin\keytool.exe') @('-genkeypair', '-storetype', 'PKCS12',

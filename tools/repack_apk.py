@@ -11,7 +11,7 @@ from zipfile import BadZipFile, ZipFile
 ANDROID = "http://schemas.android.com/apk/res/android"
 ORIGINAL_PACKAGE = "com.mokui.buplife"
 ORIGINAL_VERSION = (2, "1.1.0")
-UPDATED_VERSION = (12, "1.3.2")
+UPDATED_VERSION = (13, "1.3.3")
 PREVIEW_PACKAGE = "com.mokui.buplife.preview"
 PREVIEW_LABEL = "BUPT生活（预览）"
 NO_STRING = 0xFFFFFFFF

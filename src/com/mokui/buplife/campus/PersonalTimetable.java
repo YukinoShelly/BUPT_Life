@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -117,7 +118,19 @@ final class PersonalTimetable {
         } catch (JSONException invalid) {
             throw new ParseFailure(Stage.WEEK_LIST, 0);
         }
-        return assembleResult(weeks, week -> CampusClient.timetable(token, week));
+        String mode = timetableMode(token);
+        return assembleResult(weeks, week -> CampusClient.timetable(token, week, mode));
+    }
+
+    private static String timetableMode(String token) throws CampusClient.Failure {
+        try {
+            return CampusClient.defaultTimetableMode(token);
+        } catch (CampusClient.Failure unavailable) {
+            if (unavailable.needsLogin) {
+                throw unavailable;
+            }
+            return "";
+        }
     }
 
     static Result assembleResult(Set<Integer> weeks, WeekReader reader) throws Exception {
@@ -135,6 +148,7 @@ final class PersonalTimetable {
         final Timetable table = new Timetable();
         final Map<Meeting, TreeSet<Integer>> meetings = new LinkedHashMap<>();
         final List<PendingMeeting> pending = new ArrayList<>();
+        final List<WeekPage> unverifiedWeeks = new ArrayList<>();
         final TermCalendar calendar = new TermCalendar();
         final Issues issues = new Issues();
 
@@ -149,26 +163,37 @@ final class PersonalTimetable {
             if (weekly == null) {
                 return; // The service explicitly represents some holiday weeks as an empty array.
             }
-            String reported = CampusData.value(weekly, "week", "weekNumber", "zc");
-            if (!placeholder(reported) && weekNumber(reported) != week) {
-                throw new ParseFailure(Stage.WEEK_MISMATCH, week);
-            }
-            String term = CampusData.value(weekly, "term", "semester", "semesterId", "xnxq", "xnxq01id");
-            if (!table.term.isEmpty() && !term.isEmpty() && !table.term.equals(term)) {
-                throw new ParseFailure(Stage.TERM_CHANGED, week);
-            }
-            mergeIdentity(table, weekly, term);
             JSONArray courses = array(weekly, "courses", "courseList");
+            boolean officialList = courses == null;
+            if (officialList) {
+                courses = array(weekly, "item");
+            }
             if (courses == null) {
                 throw new ParseFailure(Stage.COURSE_LIST, week);
             }
-            Map<String, LocalDate> dates = calendar.readDates(array(weekly, "date", "dates", "days"), week);
-            for (int i = 0; i < courses.length(); i++) {
-                collect(courses.optJSONObject(i), dates, week);
+            WeekPage page = new WeekPage(weekly, courses, week, officialList);
+            if (page.headerMatches()) {
+                importWeek(page, true);
+            } else {
+                unverifiedWeeks.add(page);
             }
         }
 
-        private void collect(JSONObject row, Map<String, LocalDate> dates, int week) throws ParseFailure {
+        private void importWeek(WeekPage page, boolean inferMissingDates) throws ParseFailure {
+            String term = CampusData.value(page.payload, "term", "semester", "semesterId", "xnxq", "xnxq01id");
+            if (!table.term.isEmpty() && !term.isEmpty() && !table.term.equals(term)) {
+                throw new ParseFailure(Stage.TERM_CHANGED, page.week);
+            }
+            mergeIdentity(table, page.payload, term);
+            Map<String, LocalDate> dates = inferMissingDates ? calendar.readDates(page) : Collections.emptyMap();
+            for (CourseRow course : page.courses) {
+                collect(course, dates, page.week, inferMissingDates);
+            }
+        }
+
+        private void collect(CourseRow course, Map<String, LocalDate> dates, int week, boolean inferMissingDates)
+                throws ParseFailure {
+            JSONObject row = course.row;
             if (row == null) {
                 issues.add(Stage.COURSE_ROW, week);
                 return;
@@ -209,10 +234,13 @@ final class PersonalTimetable {
             if (date != null) {
                 calendar.anchor(date, week);
                 add(row, title, date.getDayOfWeek().getValue(), start, end, week);
-            } else if (!weekday.isEmpty()) {
-                pending.add(new PendingMeeting(row, title, weekday, start, end, week));
             } else {
-                issues.add(Stage.COURSE_DATE, week);
+                String fallback = course.bucketDay == 0 ? weekday : "周" + course.bucketDay;
+                if (inferMissingDates && !fallback.isEmpty()) {
+                    pending.add(new PendingMeeting(row, title, fallback, start, end, week));
+                } else {
+                    issues.add(Stage.COURSE_DATE, week);
+                }
             }
         }
 
@@ -224,6 +252,31 @@ final class PersonalTimetable {
         }
 
         Result finish() throws ParseFailure {
+            // Header labels may describe the current teaching week across several requests. Verify
+            // those pages using request-tagged dates before considering any unlabeled dates.
+            for (WeekPage page : unverifiedWeeks) {
+                if (page.hasRequestedDateTag()) {
+                    importWeek(page, true);
+                }
+            }
+            for (WeekPage page : unverifiedWeeks) {
+                if (!page.hasRequestedDateTag() && page.headerMissing()) {
+                    importWeek(page, true);
+                }
+            }
+            for (WeekPage page : unverifiedWeeks) {
+                if (page.hasRequestedDateTag() || page.headerMissing()) {
+                    continue;
+                }
+                LocalDate monday = calendar.mondayOf(page.week);
+                if (page.hasKnownWeekDates(monday)) {
+                    importWeek(page, true);
+                } else if (page.hasDatedCourseIn(monday)) {
+                    importWeek(page, false);
+                } else {
+                    throw new ParseFailure(Stage.WEEK_MISMATCH, page.week);
+                }
+            }
             if (calendar.firstMonday == null && !pending.isEmpty()) {
                 throw new ParseFailure(Stage.ANCHOR_MISSING, pending.get(0).week);
             }
@@ -280,47 +333,193 @@ final class PersonalTimetable {
         if (target.college.isEmpty()) target.college = CampusData.value(row, "collegeName", "yxmc");
     }
 
+    private static final class WeekPage {
+        final JSONObject payload;
+        final List<CourseRow> courses = new ArrayList<>();
+        final int week;
+        final String reportedWeek;
+        final List<CalendarDay> dates = new ArrayList<>();
+        final Set<LocalDate> foreignCalendarWeeks = new HashSet<>();
+
+        WeekPage(JSONObject payload, JSONArray courseList, int week, boolean officialList) {
+            this.payload = payload;
+            this.week = week;
+            reportedWeek = CampusData.value(payload, "week", "weekNumber", "zc");
+            for (int i = 0; i < courseList.length(); i++) {
+                JSONArray bucket = officialList ? courseList.optJSONArray(i) : null;
+                if (bucket == null) {
+                    if (!officialList || !courseList.isNull(i)) {
+                        courses.add(new CourseRow(courseList.optJSONObject(i), 0));
+                    }
+                    continue;
+                }
+                // The student page stores Sunday at index zero, even when the display starts on Monday.
+                int bucketDay = courseList.length() == 7 ? (i == 0 ? 7 : i) : 0;
+                for (int j = 0; j < bucket.length(); j++) {
+                    JSONArray slot = bucket.optJSONArray(j);
+                    if (slot == null) {
+                        if (!bucket.isNull(j)) {
+                            courses.add(new CourseRow(bucket.optJSONObject(j), bucketDay));
+                        }
+                        continue;
+                    }
+                    // A period slot can contain several overlapping courses.
+                    for (int k = 0; k < slot.length(); k++) {
+                        if (!slot.isNull(k)) {
+                            courses.add(new CourseRow(slot.optJSONObject(k), bucketDay));
+                        }
+                    }
+                }
+            }
+            JSONArray rows = array(payload, "date", "dates", "days");
+            if (rows != null) {
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject row = rows.optJSONObject(i);
+                    LocalDate date = parseDate(CampusData.value(row, "mxrq", "date", "calendarDate"));
+                    if (date != null) {
+                        CalendarDay day = new CalendarDay(row, date);
+                        dates.add(day);
+                        if (day.week > 0 && day.week != week) {
+                            foreignCalendarWeeks.add(mondayOfDate(date));
+                        }
+                    }
+                }
+            }
+        }
+
+        boolean headerMatches() {
+            return weekNumber(reportedWeek) == week;
+        }
+
+        boolean headerMissing() {
+            return placeholder(reportedWeek);
+        }
+
+        boolean hasRequestedDateTag() {
+            for (CalendarDay date : dates) {
+                if (date.week == week) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        boolean belongsToForeignCalendar(CalendarDay day) {
+            return foreignCalendarWeeks.contains(mondayOfDate(day.date));
+        }
+
+        boolean hasKnownWeekDates(LocalDate monday) {
+            if (monday == null) {
+                return false;
+            }
+            boolean matches = false;
+            for (CalendarDay date : dates) {
+                boolean within = fallsWithinWeek(date.date, monday);
+                if (date.untagged && !within) {
+                    return false;
+                }
+                matches |= within && (date.untagged || date.allMarker);
+            }
+            return matches;
+        }
+
+        boolean hasDatedCourseIn(LocalDate monday) {
+            if (monday == null) {
+                return false;
+            }
+            for (CourseRow course : courses) {
+                LocalDate date = parseDate(CampusData.value(course.row, "mxrq", "date", "calendarDate"));
+                if (fallsWithinWeek(date, monday)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private static final class CourseRow {
+        final JSONObject row;
+        final int bucketDay;
+
+        CourseRow(JSONObject row, int bucketDay) {
+            this.row = row;
+            this.bucketDay = bucketDay;
+        }
+    }
+
+    private static final class CalendarDay {
+        final String key;
+        final LocalDate date;
+        final int week;
+        final boolean untagged;
+        final boolean allMarker;
+
+        CalendarDay(JSONObject row, LocalDate date) {
+            this.date = date;
+            key = dayKey(CampusData.value(row, "xqid", "weekDay", "weekday"));
+            String label = normalized(CampusData.value(row, "zc", "week", "weekNumber"));
+            week = weekNumber(label);
+            untagged = placeholder(label);
+            allMarker = label.equalsIgnoreCase("all");
+        }
+    }
+
     private static final class TermCalendar {
         final Map<String, Integer> observedDays = new HashMap<>();
         LocalDate firstMonday;
         boolean hasNumericWeekday;
         boolean isoWeekdayCodes = true;
 
-        Map<String, LocalDate> readDates(JSONArray rows, int week) throws ParseFailure {
+        Map<String, LocalDate> readDates(WeekPage page) throws ParseFailure {
             Map<String, LocalDate> result = new HashMap<>();
-            if (rows == null) {
-                return result;
+            // A tagged date can distinguish the requested week from other calendar rows in the page.
+            boolean hasRequestedDateTag = page.hasRequestedDateTag();
+            boolean anchorFromUntagged = !hasRequestedDateTag && (page.headerMatches() || page.headerMissing());
+            boolean acceptedDate = false;
+            for (CalendarDay day : page.dates) {
+                if (day.week == page.week || (anchorFromUntagged && day.untagged && !page.belongsToForeignCalendar(day))) {
+                    anchor(day.date, page.week);
+                    index(day, page.week, result);
+                    acceptedDate = true;
+                }
             }
-            for (int i = 0; i < rows.length(); i++) {
-                JSONObject row = rows.optJSONObject(i);
-                String reported = CampusData.value(row, "zc", "week", "weekNumber");
-                if (!placeholder(reported) && weekNumber(reported) != week) {
-                    continue; // Calendar rows can include adjacent weeks and their dates.
+            LocalDate monday = mondayOf(page.week);
+            for (CalendarDay day : page.dates) {
+                if ((day.allMarker || (!anchorFromUntagged && day.untagged)) && fallsWithinWeek(day.date, monday)
+                        && (hasRequestedDateTag || !page.belongsToForeignCalendar(day))) {
+                    index(day, page.week, result);
+                    acceptedDate = true;
                 }
-                LocalDate day = parseDate(CampusData.value(row, "mxrq", "date", "calendarDate"));
-                if (day == null) {
-                    continue;
-                }
-                anchor(day, week);
-                String key = dayKey(CampusData.value(row, "xqid", "weekDay", "weekday"));
-                if (!key.isEmpty()) {
-                    LocalDate previous = result.put(key, day);
-                    if (previous != null && !previous.equals(day)) {
-                        throw new ParseFailure(Stage.DATE_CONFLICT, week);
-                    }
-                    int weekday = day.getDayOfWeek().getValue();
-                    observedDays.merge(key, weekday, (first, next) -> first.equals(next) ? first : 0);
-                    if (key.matches("\\d+")) {
-                        hasNumericWeekday = true;
-                        isoWeekdayCodes &= key.equals(Integer.toString(weekday));
-                    }
-                }
+            }
+            if (!acceptedDate && !page.foreignCalendarWeeks.isEmpty()) {
+                Stage failure = page.headerMissing() && monday == null ? Stage.ANCHOR_MISSING : Stage.WEEK_MISMATCH;
+                throw new ParseFailure(failure, page.week);
             }
             return result;
         }
 
+        private void index(CalendarDay day, int week, Map<String, LocalDate> result) throws ParseFailure {
+            if (day.key.isEmpty()) {
+                return;
+            }
+            LocalDate previous = result.put(day.key, day.date);
+            if (previous != null && !previous.equals(day.date)) {
+                throw new ParseFailure(Stage.DATE_CONFLICT, week);
+            }
+            int weekday = day.date.getDayOfWeek().getValue();
+            observedDays.merge(day.key, weekday, (first, next) -> first.equals(next) ? first : 0);
+            if (day.key.matches("\\d+")) {
+                hasNumericWeekday = true;
+                isoWeekdayCodes &= day.key.equals(Integer.toString(weekday));
+            }
+        }
+
+        LocalDate mondayOf(int week) {
+            return firstMonday == null ? null : firstMonday.plusWeeks(week - 1L);
+        }
+
         void anchor(LocalDate day, int week) throws ParseFailure {
-            LocalDate candidate = day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).minusWeeks(week - 1L);
+            LocalDate candidate = mondayOfDate(day).minusWeeks(week - 1L);
             if (firstMonday != null && !firstMonday.equals(candidate)) {
                 throw new ParseFailure(Stage.DATE_CONFLICT, week);
             }
@@ -337,6 +536,14 @@ final class PersonalTimetable {
             }
             return hasNumericWeekday && isoWeekdayCodes && key.matches("[1-7]") ? key.charAt(0) - '0' : 0;
         }
+    }
+
+    private static boolean fallsWithinWeek(LocalDate date, LocalDate monday) {
+        return date != null && monday != null && !date.isBefore(monday) && date.isBefore(monday.plusWeeks(1));
+    }
+
+    private static LocalDate mondayOfDate(LocalDate date) {
+        return date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
     }
 
     private static LocalDate parseDate(String label) {
