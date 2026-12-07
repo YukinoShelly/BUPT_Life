@@ -166,7 +166,7 @@ fun GoingNowBanner(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "教学云实时正在上课 · ${site.courseName}",
+                    text = "正在上课 · ${site.courseName}",
                     style = MaterialTheme.typography.labelLarge,
                     color = ext.onSuccessContainer,
                     fontWeight = FontWeight.SemiBold,
@@ -174,7 +174,7 @@ fun GoingNowBanner(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${site.startTime.format(HH_MM)}–${site.endTime.format(HH_MM)} · ${site.teachers}（goingSite）",
+                    text = "${site.startTime.format(HH_MM)}–${site.endTime.format(HH_MM)}${if (site.teachers.isNotBlank()) " · ${site.teachers}" else ""}",
                     style = MaterialTheme.typography.labelMedium,
                     color = ext.onSuccessContainer.copy(alpha = 0.85f),
                 )

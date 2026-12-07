@@ -1,5 +1,5 @@
 param(
-    [string[]]$Tasks = @('assemblePreview'),
+    [string[]]$Tasks = @('assembleApp'),
     [string]$CacheRoot = 'D:\BUPT_Life_Cache\gradle'
 )
 $ErrorActionPreference = 'Stop'

@@ -10,7 +10,7 @@
 | **课表（Timetable）** | 移动教务默认课表模式同步（兼容 `courses[]` 与周日优先 `item[0..6]` + `classTime` 双格式）、日期周次互证、R8 已有数据保护、周视图 / 列表视图及 RFC 5545 `.ics` 导出。 |
 | **待办与教学云（Todo / UCloud）** | 未完成作业/测验/问卷同步、反向搜课、有界过期详情补查、全课程作业巡检（`worksPatrol`）、作业四路详情聚合、安全流式附件下载、以及带二次确认与 `Unknown` 态回查保护的作业提交流程（R7）。 |
 | **校园生活（Life）** | 教务考试与学期成绩/GPA 查询、西土城/沙河空教室归一化查询与自习加日程、日常账本（支持 UTF-8 / GBK CSV 导入）、月度预算与固定支出、运动训练记录与周目标。 |
-| **我的（Me）** | 移动教务与教学云双账号状态与会话管理、节流冷却与北京自然日配额状态、隐私安全设置与工具入口。 |
+| **校园账号侧边栏（Google 风格抽屉）** | 任意页面点击左上角菜单或左边缘滑出，集中管理移动教务与教学云账号（支持内联登录/扫码认证/退出/同步）、同步中心、边缘网关与外观偏好设置。 |
 | **Edge Gateway & Agent（`packages/`）** | 统一聚合教务与教学云接口（Cookie `sid` + Basic Auth 双认证、D1 AES-256-GCM 静态加密且零明文密码落库、`/api/timetable/ics`、白名单 `/proxy/*`），并提供 13 个校园 Agent 工具与 5 分钟验证码接管机制。 |
 
 ## 仓库目录结构
@@ -18,8 +18,8 @@
 ```text
 BUPT_Life/
 ├── android/                        # v2.0 独立多模块 Android 工程（Kotlin + Jetpack Compose）
-│   ├── app/                        # 5-Tab Compose 客户端（暖纸张/赤陶配色与原版吉祥物资源）
-│   ├── core/model/                 # 纯 JVM 领域模型、AgendaBuilder、GPA 规则与预览种子数据
+│   ├── app/                        # 4-Tab Compose 客户端 + Google 风格账号侧边栏（v1.3.3 图标与 14 节课表、Keystore 凭据与本地持久化）
+│   ├── core/model/                 # 纯 JVM 领域模型、AgendaBuilder、GPA 规则与北邮 14 节次表
 │   ├── core/designsystem/          # Material 3 暖纸张主题、12 色课表色板与通用组件
 │   ├── core/common/                # 统一错误模型 CampusResult、敏感凭据脱敏与域名/SSRF 守卫
 │   ├── core/campus/                # 教务（JWGL）与教学云（UCloud）原生协议栈、同步与提交状态机
@@ -58,7 +58,7 @@ BUPT_Life/
 # 1. 初始化 Gradle Wrapper（默认缓存至 D:\BUPT_Life_Cache\gradle）
 .\scripts\setup-gradle.ps1
 
-# 2. 编译所有核心模块并打包 mockDebug 预览 APK
+# 2. 编译所有核心模块并打包可安装的 BUPT 生活 APK
 .\scripts\build-android.ps1
 
 # 3. 启动本地模拟器安装并预览界面

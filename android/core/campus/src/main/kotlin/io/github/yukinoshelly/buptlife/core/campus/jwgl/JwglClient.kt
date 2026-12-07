@@ -160,7 +160,7 @@ class JwglClient(
                 .header("Origin", ORIGIN)
                 .header("Referer", "$ORIGIN/")
             if (token.isNotBlank()) {
-                reqBuilder.header("token", token)
+                reqBuilder.header("Token", token)
             }
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 val rawBody = readBoundedString(resp.body?.byteStream(), MAX_BODY_BYTES)

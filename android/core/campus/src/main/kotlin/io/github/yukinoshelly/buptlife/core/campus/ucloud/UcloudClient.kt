@@ -30,6 +30,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -64,11 +65,21 @@ class UcloudClient(
 ) {
     companion object {
         val CAMPUS_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
+        const val PORTAL_REFERER = "https://ucloud.bupt.edu.cn/"
         const val MAX_ATTACHMENT_BYTES: Long = 100L * 1024L * 1024L
         const val MAX_EXPIRED_LOOKUPS = 20
         const val BATCH_CONCURRENCY = 5
+        private const val PAGE_SIZE = 100
+        private const val MAX_PAGES = 20
         private val JSON_MT = "application/json; charset=utf-8".toMediaType()
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+        private val SCRIPT_OR_STYLE_RE = Regex("""<(script|style)[^>]*>[\s\S]*?</\1>""", RegexOption.IGNORE_CASE)
+        private val BLOCK_BREAK_RE = Regex("""<(?:br\s*/?|/p|/div|/li|/tr|/h[1-6])[^>]*>""", RegexOption.IGNORE_CASE)
+        private val LIST_ITEM_RE = Regex("""<li[^>]*>""", RegexOption.IGNORE_CASE)
+        private val HTML_TAG_RE = Regex("""<[^>]+>""")
+        private val NUMERIC_ENTITY_RE = Regex("""&#(\d+);""")
+        private val HEX_ENTITY_RE = Regex("""&#x([0-9a-fA-F]+);""")
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -79,7 +90,6 @@ class UcloudClient(
         fun parseBeijingDateTime(raw: String): LocalDateTime? {
             val s = raw.trim()
             if (s.isEmpty()) return null
-            // Support millisecond epoch timestamps
             if (s.matches(Regex("""^\d{13}$"""))) {
                 return Instant.ofEpochMilli(s.toLong()).atZone(CAMPUS_ZONE).toLocalDateTime()
             }
@@ -89,6 +99,37 @@ class UcloudClient(
             val iso = s.replace(' ', 'T').replaceFirst(Regex("""([+-]\d{2})(\d{2})$"""), "$1:$2")
             return runCatching { OffsetDateTime.parse(iso).atZoneSameInstant(CAMPUS_ZONE).toLocalDateTime() }
                 .getOrElse { runCatching { LocalDateTime.parse(iso) }.getOrNull() }
+        }
+
+        /** Convert UCloud HTML descriptions/comments into clean readable plain text (pure JVM). */
+        fun stripHtml(raw: String): String {
+            if (raw.isBlank()) return ""
+            var text = SCRIPT_OR_STYLE_RE.replace(raw, "")
+            text = LIST_ITEM_RE.replace(text, "\n• ")
+            text = BLOCK_BREAK_RE.replace(text, "\n")
+            text = HTML_TAG_RE.replace(text, "")
+            text = text
+                .replace("&nbsp;", " ")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&apos;", "'")
+                .replace("&mdash;", "—")
+                .replace("&ndash;", "–")
+                .replace("&hellip;", "…")
+                .replace("&amp;", "&")
+            text = NUMERIC_ENTITY_RE.replace(text) { m ->
+                m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
+            }
+            text = HEX_ENTITY_RE.replace(text) { m ->
+                m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: m.value
+            }
+            return text.lines()
+                .map { it.trim() }
+                .joinToString("\n")
+                .replace(Regex("""\n{3,}"""), "\n\n")
+                .trim()
         }
     }
 
@@ -107,12 +148,7 @@ class UcloudClient(
                 .newBuilder()
                 .addQueryParameter("siteIds", ids.joinToString(","))
                 .build()
-            val req = Request.Builder()
-                .url(url)
-                .post("{}".toRequestBody(JSON_MT))
-                .header("Authorization", UcloudAuth.PORTAL_BASIC)
-                .header("Blade-Auth", session.accessToken)
-                .build()
+            val req = ucloudPost(url.toString(), session.accessToken, "{}".toRequestBody(JSON_MT), student = true)
             executeApiJson(req).map { root ->
                 val data = root["data"] as? JsonArray ?: JsonArray(emptyList())
                 data.mapNotNull { el ->
@@ -138,7 +174,7 @@ class UcloudClient(
         withAuthenticatedRetry { session ->
             val url = "${apiBaseUrl.trimEnd('/')}/ykt-site/site/student/undone".toHttpUrl()
                 .newBuilder().addQueryParameter("userId", session.userId).build()
-            val req = studentGet(url.toString(), session.accessToken)
+            val req = ucloudGet(url.toString(), session.accessToken, student = true)
             val root = when (val r = executeApiJson(req)) {
                 is CampusResult.Ok -> r.value
                 is CampusResult.Err -> return@withAuthenticatedRetry r
@@ -157,28 +193,35 @@ class UcloudClient(
 
             val parsed = rawList.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
-                val id = JwglJson.text(obj, "activityId", "id")
-                val title = JwglJson.text(obj, "activityName", "title")
+                val id = JwglJson.text(obj, "activityId", "assignmentId", "id")
+                val title = JwglJson.text(obj, "activityName", "assignmentTitle", "title")
                 if (id.isEmpty() || title.isEmpty()) return@mapNotNull null
-                val typeCode = JwglJson.text(obj, "type").toIntOrNull() ?: 0
+                val courseInfo = obj["courseInfo"] as? JsonObject
+                // Match v1.3.3 UcloudSessionClient.java:490 — missing `type` defaults to 3 (HOMEWORK)
+                val typeCode = JwglJson.text(obj, "type").toIntOrNull() ?: 3
                 val type = when (typeCode) {
                     2 -> ActivityType.SURVEY
                     3 -> ActivityType.HOMEWORK
                     4 -> ActivityType.QUIZ
                     else -> ActivityType.OTHER
                 }
+                val siteId = JwglJson.text(obj, "siteId", "courseId")
+                    .ifEmpty { JwglJson.text(courseInfo, "id", "siteId") }
+                val courseName = JwglJson.text(obj, "siteName", "courseName", "className")
+                    .ifEmpty { JwglJson.text(courseInfo, "name", "siteName", "courseName") }
+                val teachers = extractTeachers(obj).ifEmpty { extractTeachers(courseInfo) }
                 Activity(
                     id = id,
-                    siteId = JwglJson.text(obj, "siteId"),
-                    courseName = JwglJson.text(obj, "siteName", "courseName"),
-                    teachers = "",
-                    chapterName = "",
+                    siteId = siteId,
+                    courseName = courseName,
+                    teachers = teachers,
+                    chapterName = JwglJson.text(obj, "chapterName"),
                     title = title,
                     type = type,
-                    beginTime = null,
+                    beginTime = parseBeijingDateTime(JwglJson.text(obj, "beginTime", "assignmentBeginTime")),
                     dueTime = parseBeijingDateTime(JwglJson.text(obj, "endTime", "assignmentEndTime")),
                     status = SubmitStatus.NOT_SUBMITTED,
-                    lateAllowed = true, // refined below for expired entries via bounded detail lookups
+                    lateAllowed = true, // refined below for expired HOMEWORK entries via bounded detail lookups
                     content = "",
                 )
             }.toMutableList()
@@ -190,16 +233,20 @@ class UcloudClient(
                 for (i in parsed.indices) {
                     val found = resolvedMap[parsed[i].id] ?: continue
                     parsed[i] = parsed[i].copy(
-                        siteId = found.siteId,
-                        courseName = found.name,
-                        teachers = found.teachers,
+                        siteId = parsed[i].siteId.ifBlank { found.siteId },
+                        courseName = parsed[i].courseName.ifBlank { found.name },
+                        teachers = parsed[i].teachers.ifBlank { found.teachers },
                     )
                 }
             }
 
-            // Bounded expired detail probe (MAX_EXPIRED_LOOKUPS = 20, batch = 5) to classify isOvertimeCommit
+            // Bounded expired detail probe (MAX_EXPIRED_LOOKUPS = 20, batch = 5) — ONLY for HOMEWORK (type=3)!
             val expiredIndices = parsed.indices
-                .filter { idx -> val d = parsed[idx].dueTime; d != null && d.isBefore(now) }
+                .filter { idx ->
+                    val item = parsed[idx]
+                    val d = item.dueTime
+                    item.type == ActivityType.HOMEWORK && d != null && d.isBefore(now)
+                }
                 .take(MAX_EXPIRED_LOOKUPS)
             for (batch in expiredIndices.chunked(BATCH_CONCURRENCY)) {
                 val details = coroutineScope {
@@ -209,10 +256,23 @@ class UcloudClient(
                 }
                 for ((idx, det) in details) {
                     if (det != null) {
-                        parsed[idx] = parsed[idx].copy(
+                        val cur = parsed[idx]
+                        // Only promote status when the server explicitly confirmed submission (assignmentStatus == "0")
+                        val resolvedStatus = when (det.status) {
+                            SubmitStatus.SUBMITTED, SubmitStatus.GRADED -> det.status
+                            else -> cur.status
+                        }
+                        parsed[idx] = cur.copy(
+                            siteId = cur.siteId.ifBlank { det.siteId },
+                            courseName = cur.courseName.ifBlank { det.courseName },
+                            teachers = cur.teachers.ifBlank { det.teachers },
+                            chapterName = cur.chapterName.ifBlank { det.chapterName },
                             lateAllowed = det.lateAllowed,
-                            status = det.status,
+                            status = resolvedStatus,
                             isGroupWork = det.isGroupWork,
+                            content = cur.content.ifBlank { det.content },
+                            attachments = cur.attachments.ifEmpty { det.attachments },
+                            score = if (resolvedStatus == SubmitStatus.GRADED) det.score else null,
                         )
                     }
                 }
@@ -242,7 +302,7 @@ class UcloudClient(
                     is CampusResult.Err -> failedCourses += course.name
                     is CampusResult.Ok -> {
                         for (work in res.value) {
-                            if (work.status == SubmitStatus.SUBMITTED || work.status == SubmitStatus.GRADED || work.submitTime != null) {
+                            if (work.status == SubmitStatus.SUBMITTED || work.status == SubmitStatus.GRADED) {
                                 submitted += work
                             } else {
                                 unsubmitted += work
@@ -257,7 +317,7 @@ class UcloudClient(
         CampusResult.Ok(WorksPatrolResult(courses.size, submitted, unsubmitted, failedCourses))
     }
 
-    /** Parallel detail + submit-view + resource metadata + preview URLs (batch=5). */
+    /** Detail + conditional submit-view (only when submitted) + resource metadata + preview URLs. */
     suspend fun homeworkDetail(assignmentId: String): CampusResult<Activity> = withAuthenticatedRetry { session ->
         fetchDetailInternal(session, assignmentId)
     }
@@ -292,7 +352,11 @@ class UcloudClient(
                 if (guard is CampusResult.Err) return@withContext guard
             }
             try {
-                val req = Request.Builder().url(rawUrl).get().build()
+                val req = Request.Builder()
+                    .url(rawUrl)
+                    .get()
+                    .header("Referer", PORTAL_REFERER)
+                    .build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         return@withContext CampusResult.Err(CampusError.Upstream(resp.code, null, "附件下载失败 HTTP ${resp.code}"))
@@ -314,31 +378,32 @@ class UcloudClient(
             if (bytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
                 return@withAuthenticatedRetry CampusResult.Err(CampusError.FileTooLarge(MAX_ATTACHMENT_BYTES))
             }
+            val safeFilename = filename.replace(Regex("""[\x00-\x1F\x7F\\"]"""), "_")
             val body = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
-                .addFormDataPart("file", filename, bytes.toRequestBody(mimeType.toMediaType()))
+                .addFormDataPart("file", safeFilename, bytes.toRequestBody(mimeType.toMediaType()))
                 .addFormDataPart("userId", session.userId)
                 .addFormDataPart("bizType", "3")
                 .build()
-            val req = Request.Builder()
-                .url("${apiBaseUrl.trimEnd('/')}/blade-source/resource/upload/biz")
-                .post(body)
-                .header("Authorization", UcloudAuth.PORTAL_BASIC)
-                .header("Blade-Auth", session.accessToken)
-                .build()
+            val req = ucloudPost(
+                url = "${apiBaseUrl.trimEnd('/')}/blade-source/resource/upload/biz",
+                accessToken = session.accessToken,
+                body = body,
+                student = true,
+            )
             val root = when (val r = executeApiJson(req)) {
                 is CampusResult.Ok -> r.value
                 is CampusResult.Err -> return@withAuthenticatedRetry r
             }
-            val success = JwglJson.text(root, "success").equals("true", ignoreCase = true)
-            val resourceId = JwglJson.text(root, "data")
-            if (!success || resourceId.isEmpty()) {
+            val dataObj = root["data"] as? JsonObject
+            val resourceId = JwglJson.text(dataObj, "resourceId", "id").ifEmpty { JwglJson.text(root, "data") }
+            if (resourceId.isEmpty()) {
                 return@withAuthenticatedRetry CampusResult.Err(
                     CampusError.MutationFailed("upload", JwglJson.text(root, "msg").ifEmpty { "附件上传失败" }),
                 )
             }
             // Preview lookup failure must NOT turn a completed upload into failure (prevents duplicate orphan uploads)
-            val preview = fetchPreviewUrlInternal(resourceId).getOrNull()
+            val preview = fetchPreviewUrlInternal(session, resourceId).getOrNull()
             CampusResult.Ok(UploadResult(resourceId, preview, filename))
         }
 
@@ -357,90 +422,86 @@ class UcloudClient(
             put("groupId", "")
             put("commitId", "")
         }
-        val req = Request.Builder()
-            .url("${apiBaseUrl.trimEnd('/')}/ykt-site/work/submit")
-            .post(payload.toString().toRequestBody(JSON_MT))
-            .header("Authorization", UcloudAuth.PORTAL_BASIC)
-            .header("Blade-Auth", session.accessToken)
-            .build()
-        val root = when (val r = executeApiJson(req)) {
-            is CampusResult.Ok -> r.value
-            is CampusResult.Err -> return@withAuthenticatedRetry r
+        val req = ucloudPost(
+            url = "${apiBaseUrl.trimEnd('/')}/ykt-site/work/submit",
+            accessToken = session.accessToken,
+            body = payload.toString().toRequestBody(JSON_MT),
+            student = true,
+        )
+        when (val r = executeApiJson(req)) {
+            is CampusResult.Ok -> CampusResult.Ok(Unit)
+            is CampusResult.Err -> r
         }
-        if (!JwglJson.text(root, "success").equals("true", ignoreCase = true)) {
-            return@withAuthenticatedRetry CampusResult.Err(
-                CampusError.MutationFailed("submit", JwglJson.text(root, "msg").ifEmpty { "作业提交失败" }),
-            )
-        }
-        CampusResult.Ok(Unit)
     }
 
     private suspend fun listCurrentCoursesInternal(session: UcloudTokenSession): CampusResult<List<UcloudCourse>> {
-        val url = "${apiBaseUrl.trimEnd('/')}/ykt-site/site/list/student/current".toHttpUrl()
-            .newBuilder()
-            .addQueryParameter("size", "999")
-            .addQueryParameter("current", "1")
-            .addQueryParameter("userId", session.userId)
-            .addQueryParameter("siteRoleCode", "2")
-            .build()
-        val req = Request.Builder()
-            .url(url)
-            .get()
-            .header("Authorization", UcloudAuth.PORTAL_BASIC)
-            .header("Blade-Auth", session.accessToken)
-            .build()
-        return executeApiJson(req).map { root ->
+        val result = LinkedHashMap<String, UcloudCourse>()
+        for (page in 1..MAX_PAGES) {
+            val url = "${apiBaseUrl.trimEnd('/')}/ykt-site/site/list/student/current".toHttpUrl()
+                .newBuilder()
+                .addQueryParameter("size", PAGE_SIZE.toString())
+                .addQueryParameter("current", page.toString())
+                .addQueryParameter("userId", session.userId)
+                .addQueryParameter("siteRoleCode", "2")
+                .build()
+            val req = ucloudGet(url.toString(), session.accessToken, student = true)
+            val root = when (val r = executeApiJson(req)) {
+                is CampusResult.Ok -> r.value
+                is CampusResult.Err -> return r
+            }
             val data = root["data"] as? JsonObject
             val records = data?.get("records") as? JsonArray ?: JsonArray(emptyList())
-            records.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
+            for (el in records) {
+                val obj = el as? JsonObject ?: continue
                 val id = JwglJson.text(obj, "id", "siteId")
-                val name = JwglJson.text(obj, "siteName", "courseName")
-                if (id.isEmpty() || name.isEmpty()) return@mapNotNull null
-                val teachersArr = obj["teachers"] as? JsonArray
-                val teachers = teachersArr?.mapNotNull { t ->
-                    when (t) {
-                        is JsonPrimitive -> t.content.trim().takeIf(String::isNotEmpty)
-                        is JsonObject -> JwglJson.text(t, "name", "teacherName").takeIf(String::isNotEmpty)
-                        else -> null
-                    }
-                }?.distinct()?.joinToString("、")
-                    ?: JwglJson.text(obj, "teacherNames", "teacherName")
-                UcloudCourse(id, name, teachers)
+                val name = JwglJson.text(obj, "siteName", "courseName", "name")
+                if (id.isEmpty() || name.isEmpty()) continue
+                result[id] = UcloudCourse(id, name, extractTeachers(obj))
+            }
+            if (isLastPage(data, page, records.size)) {
+                return CampusResult.Ok(result.values.toList())
             }
         }
+        return CampusResult.Ok(result.values.toList())
     }
 
     private suspend fun fetchCourseWorksInternal(
         session: UcloudTokenSession,
         course: UcloudCourse,
     ): CampusResult<List<Activity>> {
-        val payload = buildJsonObject {
-            put("siteId", course.siteId)
-            put("current", 1)
-            put("size", 200)
-        }
-        val req = Request.Builder()
-            .url("${apiBaseUrl.trimEnd('/')}/ykt-site/work/student/list")
-            .post(payload.toString().toRequestBody(JSON_MT))
-            .header("Authorization", UcloudAuth.PORTAL_BASIC)
-            .header("Blade-Auth", session.accessToken)
-            .build()
-        return executeApiJson(req).map { root ->
-            val records = (root["data"] as? JsonObject)?.get("records") as? JsonArray ?: JsonArray(emptyList())
-            records.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val id = JwglJson.text(obj, "id", "assignmentId")
-                val title = JwglJson.text(obj, "assignmentTitle", "title")
-                if (id.isEmpty() || title.isEmpty()) return@mapNotNull null
-                val submitTime = parseBeijingDateTime(JwglJson.text(obj, "submitTime", "commitTime"))
+        val result = LinkedHashMap<String, Activity>()
+        for (page in 1..MAX_PAGES) {
+            val payload = buildJsonObject {
+                put("siteId", course.siteId)
+                put("current", page)
+                put("size", PAGE_SIZE)
+            }
+            val req = ucloudPost(
+                url = "${apiBaseUrl.trimEnd('/')}/ykt-site/work/student/list",
+                accessToken = session.accessToken,
+                body = payload.toString().toRequestBody(JSON_MT),
+                student = true,
+            )
+            val root = when (val r = executeApiJson(req)) {
+                is CampusResult.Ok -> r.value
+                is CampusResult.Err -> return r
+            }
+            val data = root["data"] as? JsonObject
+            val records = data?.get("records") as? JsonArray ?: JsonArray(emptyList())
+            for (el in records) {
+                val obj = el as? JsonObject ?: continue
+                val id = JwglJson.text(obj, "id", "assignmentId", "activityId")
+                val title = JwglJson.text(obj, "assignmentTitle", "title", "activityName")
+                if (id.isEmpty() || title.isEmpty()) continue
                 val statusStr = JwglJson.text(obj, "assignmentStatus", "studentAssignmentStatus")
-                val status = when {
-                    statusStr == "0" || submitTime != null -> SubmitStatus.SUBMITTED
-                    statusStr == "99" -> SubmitStatus.NOT_SUBMITTED
-                    else -> SubmitStatus.UNKNOWN
+                val rawSubmitTime = parseBeijingDateTime(JwglJson.text(obj, "submitTime", "commitTime"))
+                val status = when (statusStr) {
+                    "0" -> SubmitStatus.SUBMITTED
+                    "99" -> SubmitStatus.NOT_SUBMITTED
+                    else -> if (rawSubmitTime != null) SubmitStatus.SUBMITTED else SubmitStatus.UNKNOWN
                 }
-                Activity(
+                val submitTime = if (status == SubmitStatus.SUBMITTED) rawSubmitTime else null
+                result[id] = Activity(
                     id = id,
                     siteId = course.siteId,
                     courseName = course.name,
@@ -448,7 +509,7 @@ class UcloudClient(
                     chapterName = JwglJson.text(obj, "chapterName"),
                     title = title,
                     type = ActivityType.HOMEWORK,
-                    beginTime = parseBeijingDateTime(JwglJson.text(obj, "assignmentBeginTime")),
+                    beginTime = parseBeijingDateTime(JwglJson.text(obj, "assignmentBeginTime", "beginTime")),
                     dueTime = parseBeijingDateTime(JwglJson.text(obj, "assignmentEndTime", "endTime")),
                     status = status,
                     lateAllowed = JwglJson.text(obj, "isOvertimeCommit") == "0",
@@ -456,7 +517,11 @@ class UcloudClient(
                     submitTime = submitTime,
                 )
             }
+            if (isLastPage(data, page, records.size)) {
+                return CampusResult.Ok(result.values.toList())
+            }
         }
+        return CampusResult.Ok(result.values.toList())
     }
 
     private suspend fun reverseSearchCoursesInternal(
@@ -483,7 +548,7 @@ class UcloudClient(
             }
         }
 
-        if (ActivityType.HOMEWORK in types) {
+        if (ActivityType.HOMEWORK in types || ActivityType.OTHER in types) {
             scan { c -> fetchCourseWorksInternal(session, c).getOrNull().orEmpty().map { it.id } }
         }
         if (ActivityType.QUIZ in types) {
@@ -495,12 +560,9 @@ class UcloudClient(
                     .addQueryParameter("siteId", c.siteId)
                     .addQueryParameter("state", "-1")
                     .build()
-                val req = Request.Builder().url(url).get()
-                    .header("Authorization", UcloudAuth.PORTAL_BASIC)
-                    .header("Blade-Auth", session.accessToken)
-                    .build()
+                val req = ucloudGet(url.toString(), session.accessToken, student = true)
                 val arr = (executeApiJson(req).getOrNull()?.get("data") as? JsonObject)?.get("records") as? JsonArray
-                arr?.mapNotNull { (it as? JsonObject)?.let { o -> JwglJson.text(o, "id").takeIf(String::isNotEmpty) } }.orEmpty()
+                arr?.mapNotNull { (it as? JsonObject)?.let { o -> JwglJson.text(o, "id", "examId").takeIf(String::isNotEmpty) } }.orEmpty()
             }
         }
         if (ActivityType.SURVEY in types) {
@@ -511,12 +573,9 @@ class UcloudClient(
                     .addQueryParameter("userId", session.userId)
                     .addQueryParameter("siteId", c.siteId)
                     .build()
-                val req = Request.Builder().url(url).get()
-                    .header("Authorization", UcloudAuth.PORTAL_BASIC)
-                    .header("Blade-Auth", session.accessToken)
-                    .build()
+                val req = ucloudGet(url.toString(), session.accessToken, student = true)
                 val arr = (executeApiJson(req).getOrNull()?.get("data") as? JsonObject)?.get("records") as? JsonArray
-                arr?.mapNotNull { (it as? JsonObject)?.let { o -> JwglJson.text(o, "id").takeIf(String::isNotEmpty) } }.orEmpty()
+                arr?.mapNotNull { (it as? JsonObject)?.let { o -> JwglJson.text(o, "id", "surveyId").takeIf(String::isNotEmpty) } }.orEmpty()
             }
         }
         return found
@@ -533,128 +592,195 @@ class UcloudClient(
             put("current", 1)
             put("size", 5)
         }
-        val req = Request.Builder()
-            .url("${apiBaseUrl.trimEnd('/')}/ykt-site/work/student/list")
-            .post(payload.toString().toRequestBody(JSON_MT))
-            .header("Authorization", UcloudAuth.PORTAL_BASIC)
-            .header("Blade-Auth", session.accessToken)
-            .build()
+        val req = ucloudPost(
+            url = "${apiBaseUrl.trimEnd('/')}/ykt-site/work/student/list",
+            accessToken = session.accessToken,
+            body = payload.toString().toRequestBody(JSON_MT),
+            student = true,
+        )
         val arr = (executeApiJson(req).getOrNull()?.get("data") as? JsonObject)?.get("records") as? JsonArray
         return arr?.mapNotNull { (it as? JsonObject)?.let { o -> JwglJson.text(o, "id", "assignmentId").takeIf(String::isNotEmpty) } }.orEmpty()
     }
 
-    private suspend fun fetchDetailInternal(session: UcloudTokenSession, assignmentId: String): CampusResult<Activity> =
-        coroutineScope {
-            val detailDeferred = async {
-                val url = "${apiBaseUrl.trimEnd('/')}/ykt-site/work/detail".toHttpUrl()
-                    .newBuilder().addQueryParameter("assignmentId", assignmentId).build()
-                executeApiJson(studentGet(url.toString(), session.accessToken))
-            }
-            val submitViewDeferred = async {
-                val url = "${apiBaseUrl.trimEnd('/')}/ykt-site/work/submit-view".toHttpUrl()
-                    .newBuilder().addQueryParameter("assignmentId", assignmentId).build()
-                executeApiJson(
-                    Request.Builder().url(url).get()
-                        .header("Authorization", UcloudAuth.PORTAL_BASIC)
-                        .header("Blade-Auth", session.accessToken)
-                        .build(),
-                ).getOrNull()?.get("data") as? JsonObject
-            }
+    private suspend fun fetchDetailInternal(session: UcloudTokenSession, assignmentId: String): CampusResult<Activity> {
+        val detailUrl = "${apiBaseUrl.trimEnd('/')}/ykt-site/work/detail".toHttpUrl()
+            .newBuilder().addQueryParameter("assignmentId", assignmentId).build()
+        val detailRoot = when (val r = executeApiJson(ucloudGet(detailUrl.toString(), session.accessToken, student = true))) {
+            is CampusResult.Ok -> r.value
+            is CampusResult.Err -> return r
+        }
+        val data = detailRoot["data"] as? JsonObject
+            ?: return CampusResult.Err(CampusError.Parse("detail", "缺少作业详情 data"))
 
-            val detailRoot = when (val r = detailDeferred.await()) {
-                is CampusResult.Ok -> r.value
-                is CampusResult.Err -> return@coroutineScope r
-            }
-            val data = detailRoot["data"] as? JsonObject
-                ?: return@coroutineScope CampusResult.Err(CampusError.Parse("detail", "缺少作业详情 data"))
-            val submitView = submitViewDeferred.await()
-
-            val statusStr = JwglJson.text(data, "assignmentStatus", "studentAssignmentStatus")
-            val submitTimeStr = JwglJson.text(data, "submitTime").ifEmpty { JwglJson.text(submitView, "submitTime") }
-            val scoreStr = JwglJson.text(data, "assignmentScore").ifEmpty { JwglJson.text(submitView, "assignmentScore") }.ifEmpty { null }
-            val status = when {
-                scoreStr != null && scoreStr != "0" -> SubmitStatus.GRADED
-                statusStr == "0" || submitTimeStr.isNotEmpty() -> SubmitStatus.SUBMITTED
-                statusStr == "99" -> SubmitStatus.NOT_SUBMITTED
-                else -> SubmitStatus.UNKNOWN
-            }
-
-            val rawRes = data["assignmentResource"] as? JsonArray ?: JsonArray(emptyList())
-            val resIds = rawRes.mapNotNull { (it as? JsonObject)?.let { o -> JwglJson.text(o, "resourceId", "id").takeIf(String::isNotEmpty) } }.distinct()
-            val attachments = if (resIds.isNotEmpty()) {
-                fetchResourcesInternal(session, resIds)
-            } else {
-                emptyList()
-            }
-
-            val rawMap = data.entries.associate { (k, v) -> k to v.toString().trim('"') }
-            val assignmentType = JwglJson.text(data, "assignmentType")
-            val groupId = JwglJson.text(data, "groupId")
-            val teamId = JwglJson.text(data, "teamId")
-            val isGroup = assignmentType != "0" && assignmentType.isNotEmpty() ||
-                (groupId.isNotEmpty() && groupId != "0") || (teamId.isNotEmpty() && teamId != "0")
-            val totalNum = JwglJson.text(data, "totalNum").toIntOrNull() ?: 0
-            val noSubmitNum = JwglJson.text(data, "noSubmitNum").toIntOrNull() ?: 0
-
-            CampusResult.Ok(
-                Activity(
-                    id = JwglJson.text(data, "id", "assignmentId").ifEmpty { assignmentId },
-                    siteId = JwglJson.text(data, "siteId"),
-                    courseName = JwglJson.text(data, "siteName", "className"),
-                    teachers = JwglJson.text(data, "teacherName"),
-                    chapterName = JwglJson.text(data, "chapterName"),
-                    title = JwglJson.text(data, "assignmentTitle", "title"),
-                    type = ActivityType.HOMEWORK,
-                    beginTime = parseBeijingDateTime(JwglJson.text(data, "assignmentBeginTime")),
-                    dueTime = parseBeijingDateTime(JwglJson.text(data, "assignmentEndTime", "endTime")),
-                    status = status,
-                    lateAllowed = JwglJson.text(data, "isOvertimeCommit") == "0",
-                    isGroupWork = isGroup,
-                    content = JwglJson.text(data, "assignmentContent"),
-                    totalNum = totalNum,
-                    submittedNum = (totalNum - noSubmitNum).coerceAtLeast(0),
-                    submitTime = parseBeijingDateTime(submitTimeStr),
-                    score = scoreStr,
-                    comment = JwglJson.text(data, "assignmentComment").ifEmpty { JwglJson.text(submitView, "assignmentComment") }.ifEmpty { null },
-                    attachments = attachments,
-                    rawFields = rawMap,
-                ),
-            )
+        // Match v1.3.3 CourseData.submissionStatus(): check assignmentStatus FIRST!
+        // NOTE: detail["assignmentScore"] on BUPT UCloud is the TOTAL/FULL score (e.g. 100), NOT the student's grade!
+        val statusStr = JwglJson.text(data, "assignmentStatus", "studentAssignmentStatus")
+        val detailSubmitTimeStr = JwglJson.text(data, "submitTime", "commitTime")
+        val baseStatus = when (statusStr) {
+            "0" -> SubmitStatus.SUBMITTED
+            "99" -> SubmitStatus.NOT_SUBMITTED
+            else -> if (detailSubmitTimeStr.isNotEmpty()) SubmitStatus.SUBMITTED else SubmitStatus.UNKNOWN
         }
 
-    private suspend fun fetchResourcesInternal(session: UcloudTokenSession, resourceIds: List<String>): List<ActivityAttachment> {
+        // Match v1.3.3 UcloudSessionClient.assignment(): ONLY query submit-view when status == SUBMITTED!
+        val submitView: JsonObject? = if (baseStatus == SubmitStatus.SUBMITTED) {
+            val svUrl = "${apiBaseUrl.trimEnd('/')}/ykt-site/work/submit-view".toHttpUrl()
+                .newBuilder().addQueryParameter("assignmentId", assignmentId).build()
+            executeApiJson(ucloudGet(svUrl.toString(), session.accessToken, student = true))
+                .getOrNull()?.get("data") as? JsonObject
+        } else {
+            null
+        }
+
+        val submitTimeStr = if (baseStatus == SubmitStatus.SUBMITTED) {
+            detailSubmitTimeStr.ifEmpty { JwglJson.text(submitView, "submitTime", "commitTime") }
+        } else {
+            ""
+        }
+
+        val earnedScore: String? = if (baseStatus == SubmitStatus.SUBMITTED && submitView != null) {
+            val correctState = JwglJson.text(submitView, "correctStatus", "isCorrect", "status")
+            val rawScore = JwglJson.text(submitView, "stuScore", "studentScore", "finalScore", "score", "assignmentScore")
+            when {
+                rawScore.isEmpty() -> null
+                correctState == "0" -> null // Explicitly marked ungraded
+                rawScore == "0" && correctState.isEmpty() -> null
+                else -> rawScore
+            }
+        } else {
+            null
+        }
+
+        val finalStatus = when {
+            baseStatus == SubmitStatus.SUBMITTED && earnedScore != null -> SubmitStatus.GRADED
+            else -> baseStatus
+        }
+
+        val rawComment = if (baseStatus == SubmitStatus.SUBMITTED) {
+            JwglJson.text(submitView, "assignmentComment", "comment")
+                .ifEmpty { JwglJson.text(data, "assignmentComment") }
+        } else {
+            ""
+        }
+
+        // Extract attachment baselines directly from detail["assignmentResource"] (matching v1.3.3 CourseData.attachments)
+        val rawRes = data["assignmentResource"] as? JsonArray ?: JsonArray(emptyList())
+        val baseResources = LinkedHashMap<String, ActivityAttachment>()
+        rawRes.forEachIndexed { index, el ->
+            val o = el as? JsonObject ?: return@forEachIndexed
+            val id = JwglJson.text(o, "resourceId", "id", "storageId")
+            if (id.isEmpty()) return@forEachIndexed
+            val name = JwglJson.text(o, "resourceName", "fileName", "name", "originalName")
+                .ifEmpty { "附件 ${index + 1}" }
+            val ext = JwglJson.text(o, "ext", "resourceType").ifEmpty { name.substringAfterLast('.', "") }
+            baseResources.putIfAbsent(id, ActivityAttachment(id, name, ext, "", ""))
+        }
+        val attachments = if (baseResources.isNotEmpty()) {
+            fetchResourcesInternal(session, baseResources)
+        } else {
+            emptyList()
+        }
+
+        val rawMap = data.entries.associate { (k, v) -> k to v.toString().trim('"') }
+        val assignmentType = JwglJson.text(data, "assignmentType")
+        val groupId = JwglJson.text(data, "groupId")
+        val teamId = JwglJson.text(data, "teamId")
+        val isGroup = (assignmentType != "0" && assignmentType.isNotEmpty()) ||
+            (groupId.isNotEmpty() && groupId != "0") ||
+            (teamId.isNotEmpty() && teamId != "0")
+        val totalNum = JwglJson.text(data, "totalNum").toIntOrNull() ?: 0
+        val noSubmitNum = JwglJson.text(data, "noSubmitNum").toIntOrNull() ?: 0
+
+        return CampusResult.Ok(
+            Activity(
+                id = JwglJson.text(data, "id", "assignmentId").ifEmpty { assignmentId },
+                siteId = JwglJson.text(data, "siteId", "courseId"),
+                courseName = JwglJson.text(data, "siteName", "courseName", "className"),
+                teachers = extractTeachers(data),
+                chapterName = JwglJson.text(data, "chapterName"),
+                title = JwglJson.text(data, "assignmentTitle", "title", "activityName"),
+                type = ActivityType.HOMEWORK,
+                beginTime = parseBeijingDateTime(JwglJson.text(data, "assignmentBeginTime", "beginTime", "startTime")),
+                dueTime = parseBeijingDateTime(JwglJson.text(data, "assignmentEndTime", "endTime")),
+                status = finalStatus,
+                lateAllowed = JwglJson.text(data, "isOvertimeCommit") == "0",
+                isGroupWork = isGroup,
+                content = stripHtml(JwglJson.text(data, "assignmentContent")),
+                totalNum = totalNum,
+                submittedNum = (totalNum - noSubmitNum).coerceAtLeast(0),
+                submitTime = parseBeijingDateTime(submitTimeStr),
+                score = earnedScore,
+                comment = stripHtml(rawComment).ifEmpty { null },
+                attachments = attachments,
+                rawFields = rawMap,
+            ),
+        )
+    }
+
+    private suspend fun fetchResourcesInternal(
+        session: UcloudTokenSession,
+        baseResources: LinkedHashMap<String, ActivityAttachment>,
+    ): List<ActivityAttachment> {
+        val resourceIds = baseResources.keys.toList()
         val url = "${apiBaseUrl.trimEnd('/')}/blade-source/resource/list/byId".toHttpUrl()
             .newBuilder().addQueryParameter("resourceIds", resourceIds.joinToString(",")).build()
-        val req = Request.Builder().url(url).get()
-            .header("Authorization", UcloudAuth.PORTAL_BASIC)
-            .header("Blade-Auth", session.accessToken)
-            .build()
-        val arr = executeApiJson(req).getOrNull()?.get("data") as? JsonArray ?: return emptyList()
+        val byIdMap = mutableMapOf<String, JsonObject>()
+        val arr = executeApiJson(ucloudGet(url.toString(), session.accessToken, student = false))
+            .getOrNull()?.get("data") as? JsonArray
+        arr?.forEach { el ->
+            val obj = el as? JsonObject ?: return@forEach
+            val id = JwglJson.text(obj, "id", "storageId", "resourceId")
+            if (id.isNotEmpty()) byIdMap[id] = obj
+        }
+
         val previews = mutableMapOf<String, String>()
         for (batch in resourceIds.chunked(BATCH_CONCURRENCY)) {
             val urls = coroutineScope {
-                batch.map { id -> async { id to fetchPreviewUrlInternal(id).getOrNull() } }.awaitAll()
+                batch.map { id -> async { id to fetchPreviewUrlInternal(session, id).getOrNull() } }.awaitAll()
             }
             for ((id, pUrl) in urls) {
                 if (!pUrl.isNullOrEmpty()) previews[id] = pUrl
             }
         }
-        return arr.mapNotNull { el ->
-            val obj = el as? JsonObject ?: return@mapNotNull null
-            val id = JwglJson.text(obj, "id", "storageId")
-            val name = JwglJson.text(obj, "name")
-            val ext = JwglJson.text(obj, "ext")
-            if (id.isEmpty()) return@mapNotNull null
-            ActivityAttachment(id, name, ext, "", previews[id].orEmpty())
+
+        return resourceIds.map { id ->
+            val base = baseResources.getValue(id)
+            val meta = byIdMap[id]
+            val name = JwglJson.text(meta, "name", "originalName", "fileName").ifEmpty { base.name }
+            val ext = JwglJson.text(meta, "ext").ifEmpty { base.ext }
+            val preview = previews[id].orEmpty()
+                .ifEmpty { JwglJson.text(meta, "downloadUrl", "url") }
+            ActivityAttachment(id, name, ext, base.sizeLabel, preview)
         }
     }
 
-    private suspend fun fetchPreviewUrlInternal(resourceId: String): CampusResult<String> {
+    private suspend fun fetchPreviewUrlInternal(session: UcloudTokenSession, resourceId: String): CampusResult<String> {
         val url = "${apiBaseUrl.trimEnd('/')}/blade-source/resource/preview-url".toHttpUrl()
             .newBuilder().addQueryParameter("resourceId", resourceId).build()
-        return executeApiJson(Request.Builder().url(url).get().build()).map { root ->
+        return executeApiJson(ucloudGet(url.toString(), session.accessToken, student = false)).map { root ->
             JwglJson.text(root["data"] as? JsonObject, "previewUrl")
         }
+    }
+
+    private fun extractTeachers(obj: JsonObject?): String {
+        if (obj == null) return ""
+        val teachersArr = obj["teachers"] as? JsonArray
+        val fromArr = teachersArr?.mapNotNull { t ->
+            when (t) {
+                is JsonPrimitive -> t.content.trim().takeIf(String::isNotEmpty)
+                is JsonObject -> JwglJson.text(t, "name", "teacherName").takeIf(String::isNotEmpty)
+                else -> null
+            }
+        }?.distinct()?.joinToString("、").orEmpty()
+        return fromArr.ifEmpty { JwglJson.text(obj, "teacherNames", "teacherName") }
+    }
+
+    private fun isLastPage(data: JsonObject?, page: Int, recordCount: Int): Boolean {
+        if (data == null) return true
+        val pages = JwglJson.text(data, "pages").toIntOrNull() ?: 0
+        val total = JwglJson.text(data, "total").toIntOrNull() ?: -1
+        if (pages > 0) return page >= pages
+        return if (total >= 0) page.toLong() * PAGE_SIZE >= total else recordCount < PAGE_SIZE
     }
 
     private suspend fun <T> withAuthenticatedRetry(
@@ -675,16 +801,28 @@ class UcloudClient(
         return firstResult
     }
 
-    private fun studentGet(url: String, accessToken: String): Request = Request.Builder()
-        .url(url)
-        .get()
-        .header("Authorization", UcloudAuth.PORTAL_BASIC)
-        .header("Blade-Auth", accessToken)
-        .header("tenant-id", UcloudAuth.TENANT_ID)
-        .header("identity", UcloudAuth.STUDENT_IDENTITY)
-        .header("pragma", "no-cache")
-        .header("Referer", "https://ucloud.bupt.edu.cn/")
-        .build()
+    private fun ucloudGet(url: String, accessToken: String, student: Boolean): Request =
+        baseRequestBuilder(url, accessToken, student).get().build()
+
+    private fun ucloudPost(url: String, accessToken: String, body: RequestBody, student: Boolean): Request =
+        baseRequestBuilder(url, accessToken, student).post(body).build()
+
+    private fun baseRequestBuilder(url: String, accessToken: String, student: Boolean): Request.Builder {
+        val builder = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Authorization", UcloudAuth.PORTAL_BASIC)
+            .header("tenant-id", UcloudAuth.TENANT_ID)
+            .header("Referer", PORTAL_REFERER)
+        if (accessToken.isNotBlank()) {
+            builder.header("Blade-Auth", accessToken)
+        }
+        if (student) {
+            builder.header("identity", UcloudAuth.STUDENT_IDENTITY)
+            builder.header("pragma", "no-cache")
+        }
+        return builder
+    }
 
     private suspend fun executeApiJson(request: Request): CampusResult<JsonObject> = withContext(Dispatchers.IO) {
         try {
@@ -693,13 +831,27 @@ class UcloudClient(
                 if (resp.code == 401 || resp.code == 403) {
                     return@withContext CampusResult.Err(CampusError.SessionExpired)
                 }
+                if (resp.code == 429) {
+                    return@withContext CampusResult.Err(CampusError.Upstream(429, "429", "教学云请求过于频繁，请稍后重试"))
+                }
                 if (!resp.isSuccessful) {
                     return@withContext CampusResult.Err(CampusError.Upstream(resp.code, null, "HTTP ${resp.code}"))
                 }
                 val parsed = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
                     ?: return@withContext CampusResult.Err(CampusError.Parse("ucloud-json", "响应不是有效 JSON"))
-                if (JwglJson.text(parsed, "code") == "401") {
+                val codeStr = JwglJson.text(parsed, "code")
+                val codeInt = codeStr.toIntOrNull() ?: 0
+                if (codeInt == 401) {
                     return@withContext CampusResult.Err(CampusError.SessionExpired)
+                }
+                val successStr = JwglJson.text(parsed, "success")
+                val errorStr = JwglJson.text(parsed, "error")
+                if (successStr.equals("false", ignoreCase = true) ||
+                    (codeInt != 0 && codeInt !in 200..299) ||
+                    errorStr.isNotEmpty()
+                ) {
+                    val msg = JwglJson.text(parsed, "msg", "error_description", "error").ifEmpty { "教学云拒绝了本次请求" }
+                    return@withContext CampusResult.Err(CampusError.Upstream(resp.code, codeStr.ifEmpty { null }, msg))
                 }
                 CampusResult.Ok(parsed)
             }

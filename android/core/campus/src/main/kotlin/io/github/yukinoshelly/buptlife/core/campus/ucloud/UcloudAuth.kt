@@ -29,6 +29,7 @@ import javax.net.ssl.SSLException
 data class UcloudRole(
     val id: String,
     val roleName: String,
+    val roleCode: String = "",
 )
 
 data class UcloudTokenSession(
@@ -225,8 +226,11 @@ class UcloudAuth(
             Request.Builder()
                 .url("${apiBaseUrl.trimEnd('/')}/ykt-basics/userroledomaindept/listByUserId")
                 .get()
+                .header("Accept", "application/json, text/plain, */*")
                 .header("Authorization", PORTAL_BASIC)
                 .header("Blade-Auth", token)
+                .header("tenant-id", TENANT_ID)
+                .header("Referer", "https://ucloud.bupt.edu.cn/")
                 .build(),
         )
         return res.map { obj ->
@@ -235,7 +239,8 @@ class UcloudAuth(
                 val item = el as? JsonObject ?: return@mapNotNull null
                 val id = JwglJson.text(item, "id")
                 val name = JwglJson.text(item, "roleName", "name")
-                if (id.isNotEmpty()) UcloudRole(id, name) else null
+                val code = JwglJson.text(item, "roleCode")
+                if (id.isNotEmpty()) UcloudRole(id, name, code) else null
             }
         }
     }
@@ -255,15 +260,23 @@ class UcloudAuth(
             Request.Builder()
                 .url("${apiBaseUrl.trimEnd('/')}/ykt-basics/oauth/token")
                 .post(body)
+                .header("Accept", "application/json, text/plain, */*")
                 .header("Authorization", PORTAL_BASIC)
+                .header("tenant-id", TENANT_ID)
+                .header("Referer", "https://ucloud.bupt.edu.cn/")
                 .build(),
         )
         return res.map { obj ->
+            val access = JwglJson.text(obj, "access_token")
+            val claims = decodeJwtClaims(access)
             UcloudTokenSession(
-                userId = JwglJson.text(obj, "user_id"),
-                userName = JwglJson.text(obj, "user_name"),
-                realName = JwglJson.text(obj, "real_name", "nick_name"),
-                accessToken = JwglJson.text(obj, "access_token"),
+                userId = JwglJson.text(obj, "user_id", "userId")
+                    .ifEmpty { JwglJson.text(claims, "user_id", "userId", "sub") },
+                userName = JwglJson.text(obj, "user_name", "userName", "account")
+                    .ifEmpty { JwglJson.text(claims, "user_name", "userName", "account") },
+                realName = JwglJson.text(obj, "real_name", "realName", "nick_name")
+                    .ifEmpty { JwglJson.text(claims, "real_name", "realName", "nick_name") },
+                accessToken = access,
                 refreshToken = JwglJson.text(obj, "refresh_token").ifBlank { refreshToken },
                 roleId = roleId,
                 roles = roles,
@@ -271,8 +284,25 @@ class UcloudAuth(
         }
     }
 
+    private fun decodeJwtClaims(token: String): JsonObject? {
+        if (token.isBlank()) return null
+        val parts = token.split(".")
+        if (parts.size < 2) return null
+        return runCatching {
+            var b64 = parts[1].replace('-', '+').replace('_', '/')
+            while (b64.length % 4 != 0) b64 += "="
+            val decoded = String(Base64.getDecoder().decode(b64), StandardCharsets.UTF_8)
+            json.parseToJsonElement(decoded).jsonObject
+        }.getOrNull()
+    }
+
     private fun selectStudentRole(roles: List<UcloudRole>): UcloudRole =
-        roles.firstOrNull { it.roleName.contains("学生") || it.id.startsWith("JS005") } ?: roles.first()
+        roles.firstOrNull {
+            it.roleName.contains("学生") ||
+                it.roleName.equals("student", ignoreCase = true) ||
+                it.roleCode.equals("JS005", ignoreCase = true) ||
+                it.id.startsWith("JS005")
+        } ?: roles.first()
 
     private suspend fun executeJson(request: Request): CampusResult<JsonObject> = withContext(Dispatchers.IO) {
         try {

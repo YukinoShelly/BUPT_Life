@@ -1,12 +1,16 @@
 package io.github.yukinoshelly.buptlife.feature.me
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import io.github.yukinoshelly.buptlife.R
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,26 +19,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -45,7 +45,9 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,76 +59,49 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import io.github.yukinoshelly.buptlife.AppUiState
-import io.github.yukinoshelly.buptlife.core.designsystem.component.AccountStatusCard
+import io.github.yukinoshelly.buptlife.core.campus.ucloud.CasTicket
 import io.github.yukinoshelly.buptlife.core.designsystem.component.BlCard
-import io.github.yukinoshelly.buptlife.core.designsystem.component.BlChip
 import io.github.yukinoshelly.buptlife.core.designsystem.component.BlSectionHeader
-import io.github.yukinoshelly.buptlife.core.designsystem.component.ChipTone
 import io.github.yukinoshelly.buptlife.core.designsystem.theme.BlThemeTokens
-import io.github.yukinoshelly.buptlife.core.model.CampusAccountKind
 import io.github.yukinoshelly.buptlife.core.model.ConnectionMode
 import io.github.yukinoshelly.buptlife.core.model.ThemeMode
+import io.github.yukinoshelly.buptlife.data.RealCampusRepository
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MeScreen(
+fun PreferencesScreen(
     state: AppUiState,
+    onBack: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetShowWeekend: (Boolean) -> Unit,
     onSetShowGhostCourses: (Boolean) -> Unit,
-    onOpenJwglLogin: () -> Unit,
-    onOpenUcloudLogin: () -> Unit,
-    onOpenSyncCenter: () -> Unit,
-    onOpenGatewayConfig: () -> Unit,
-    onTriggerSync: (CampusAccountKind) -> Unit,
+    onSaveOcr: (Boolean, String) -> Unit,
 ) {
+    var ocrEnabled by remember { mutableStateOf(state.settings.ocrEnabled) }
+    var ocrToken by remember { mutableStateOf("") }
+
     Scaffold(
-        topBar = { TopAppBar(title = { Text("我的与校园账号") }) },
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                title = { Text("外观与偏好设置") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
+            )
+        },
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item {
-                val ext = BlThemeTokens.extendedColors
-                BlCard(containerColor = ext.heroCard, showBorder = false) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(id = R.drawable.mascot_avatar),
-                            contentDescription = "用户头像",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape),
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("测试同学（演示模式）", style = MaterialTheme.typography.titleLarge, color = ext.onHeroCard)
-                            Spacer(Modifier.height(2.dp))
-                            Text("学号 2099****01 · 凭据仅存于本机 Keystore", style = MaterialTheme.typography.bodyMedium, color = ext.onHeroCardMuted)
-                        }
-                    }
-                }
-            }
-
-            item { BlSectionHeader("校园账号（独立管理）") }
-            items(state.accounts, key = { it.kind }) { acc ->
-                AccountStatusCard(
-                    account = acc,
-                    onLoginClick = {
-                        if (acc.kind == CampusAccountKind.JWGL) onOpenJwglLogin() else onOpenUcloudLogin()
-                    },
-                    onSyncClick = { onTriggerSync(acc.kind) },
-                )
-            }
-
-            item { BlSectionHeader("外观与课表显示（实时生效）") }
+            item { BlSectionHeader("主题与课表") }
             item {
                 BlCard {
                     Text("主题模式", style = MaterialTheme.typography.labelLarge)
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     val modes = listOf(ThemeMode.SYSTEM to "跟随系统", ThemeMode.LIGHT to "浅色", ThemeMode.DARK to "深色")
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         modes.forEachIndexed { idx, (mode, label) ->
@@ -137,62 +112,54 @@ fun MeScreen(
                             ) { Text(label) }
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("课表显示周末列", style = MaterialTheme.typography.bodyLarge)
+                        Text("课表显示周末", style = MaterialTheme.typography.bodyLarge)
                         Switch(checked = state.settings.showWeekend, onCheckedChange = onSetShowWeekend)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("课表显示非本周幽灵课", style = MaterialTheme.typography.bodyLarge)
+                        Text("课表显示非本周课程", style = MaterialTheme.typography.bodyLarge)
                         Switch(checked = state.settings.showGhostCourses, onCheckedChange = onSetShowGhostCourses)
                     }
                 }
             }
 
-            item { BlSectionHeader("同步、网关与系统") }
+            item { BlSectionHeader("验证码识别（可选）") }
             item {
-                BlCard(onClick = onOpenSyncCenter) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.History, null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(12.dp))
+                BlCard {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("同步中心", style = MaterialTheme.typography.titleMedium)
-                            Text("查看最近 ${state.syncLogs.size} 条同步记录与错误排错", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Byrdocs OCR", style = MaterialTheme.typography.titleSmall)
+                            Text("默认关闭，Token 经 Keystore 加密保存", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Icon(Icons.Rounded.ChevronRight, null)
+                        Switch(checked = ocrEnabled, onCheckedChange = { ocrEnabled = it })
+                    }
+                    if (ocrEnabled) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = ocrToken,
+                            onValueChange = { ocrToken = it },
+                            label = { Text(if (state.settings.ocrTokenConfigured) "已配置（留空不变）" else "OCR Token") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = { onSaveOcr(ocrEnabled, ocrToken) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("保存设置")
                     }
                 }
             }
-            item {
-                BlCard(onClick = onOpenGatewayConfig) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.CloudQueue, null, tint = MaterialTheme.colorScheme.secondary)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("高级：连接模式与边缘网关", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                if (state.settings.connectionMode == ConnectionMode.DIRECT) "当前：本地优先直连学校官方域名（推荐）"
-                                else "当前：自建聚合网关（${state.settings.gatewayUrl.ifBlank { "未填写" }}）",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Icon(Icons.Rounded.ChevronRight, null)
-                    }
-                }
-            }
+
             item {
                 BlCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.width(12.dp))
                         Column {
-                            Text("BUPT 生活 v2.0.0-alpha.1", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "独立 Compose + Material 3 架构。接口规范参考 YouXam/ucloud、Linear1024/dsh-bupt-ucloud 与 Yokumii/bupt-api-collected。",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Text("BUPT 生活 v2.0.0", style = MaterialTheme.typography.titleSmall)
+                            Text("直连北邮官方服务 · 凭据仅存本机", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -201,193 +168,243 @@ fun MeScreen(
     }
 }
 
+@SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UcloudLoginScreen(
     state: AppUiState,
     onBack: () -> Unit,
-    onSaveOcr: (Boolean, Boolean) -> Unit,
-    onTestLoginSuccess: (String) -> Unit,
+    onSaveOcr: (Boolean, String) -> Unit,
+    onTicketCaptured: (String) -> Unit,
+    onPasswordLogin: (String, String) -> Unit,
 ) {
-    var mode by remember { mutableIntStateOf(0) } // 0=扫码 1=密码+视觉验证码 2=OCR高级选项
-    var fullPageZoom by remember { mutableStateOf(false) }
-    var username by remember { mutableStateOf("2099000001") }
-    var password by remember { mutableStateOf("") }
-    var captchaCode by remember { mutableStateOf("") }
-    var ocrEnabled by remember { mutableStateOf(state.settings.ocrEnabled) }
-    var ocrToken by remember { mutableStateOf("") }
-    val modes = listOf("扫码登录", "密码+验证码", "OCR 选项")
+    val handler = remember { Handler(Looper.getMainLooper()) }
+    var scanMode by remember { mutableStateOf(true) }
+    var focusQr by remember { mutableStateOf(true) }
+    var statusText by remember { mutableStateOf("正在加载学校扫码页…") }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var normalUserAgent by remember { mutableStateOf("") }
+    var navCounter by remember { mutableIntStateOf(0) }
+    var pageModeApplied by remember { mutableStateOf(false) }
+    var qrTabSelected by remember { mutableStateOf(false) }
+    var ticketHandled by remember { mutableStateOf(false) }
+    var disposed by remember { mutableStateOf(false) }
+    val renew = state.isUcloudConnected
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("教学云三模认证登录") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
-            )
-        },
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    modes.forEachIndexed { idx, label ->
-                        SegmentedButton(
-                            selected = mode == idx,
-                            onClick = { mode = idx },
-                            shape = SegmentedButtonDefaults.itemShape(idx, modes.size),
-                        ) { Text(label) }
-                    }
-                }
-            }
-            when (mode) {
-                0 -> {
-                    item {
-                        BlCard {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("CAS WebView 扫码视图（桌面 UA）", style = MaterialTheme.typography.titleMedium)
-                                BlChip(if (fullPageZoom) "完整页" else "聚焦扫码区", ChipTone.INFO)
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(180.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Rounded.QrCode2, null, Modifier.size(96.dp), tint = MaterialTheme.colorScheme.primary)
-                                    Text("演示用模拟 CAS 二维码（不读取密码）", style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Text("同机扫码指引：系统截图 → 扫码工具相册选图识别。拦截 ST- ticket 后立即关闭页面。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { fullPageZoom = !fullPageZoom }, modifier = Modifier.weight(1f)) {
-                                    Text(if (fullPageZoom) "切回适配宽度" else "切换完整页")
-                                }
-                                Button(onClick = { onTestLoginSuccess("CAS 扫码登录成功，已换取学生角色 Token") }, modifier = Modifier.weight(1f)) {
-                                    Text("模拟扫码回调")
-                                }
-                            }
-                        }
-                    }
-                }
+    fun isCurrentPage(view: WebView, url: String, navId: Int): Boolean =
+        !disposed && view === webViewRef && navCounter == navId && !ticketHandled && url == view.url
 
-                1 -> {
-                    item {
-                        BlCard {
-                            Text("原生统一认证登录（支持 5 分钟视觉验证码接力）", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(10.dp))
-                            OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("学号") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = password,
-                                onValueChange = { password = it },
-                                label = { Text("统一认证密码（只写不回显）") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = captchaCode,
-                                onValueChange = { captchaCode = it },
-                                label = { Text("风控验证码（演示：BUPT）") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Button(onClick = { onTestLoginSuccess("测试登录通过：测试同学 · 角色 JS005 · Token 有效") }, modifier = Modifier.fillMaxWidth()) {
-                                Text("测试登录并保存会话")
-                            }
-                        }
-                    }
+    fun selectLoginMode(view: WebView, url: String, navId: Int, retries: Int) {
+        if (!isCurrentPage(view, url, navId)) return
+        view.evaluateJavascript(BuptCasWebHelper.selectModeScript(scanMode)) { handled ->
+            if (!isCurrentPage(view, url, navId)) return@evaluateJavascript
+            if (handled == "true") {
+                if (scanMode) {
+                    qrTabSelected = true
+                    statusText = "等待校方二维码加载…"
                 }
-
-                2 -> {
-                    item {
-                        BlCard {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("启用 Byrdocs OCR 自动打码", style = MaterialTheme.typography.titleMedium)
-                                    Text("默认关闭；仅显式开启后才允许连接 ocr.byrdocs.org，Token 只写不回显。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Switch(checked = ocrEnabled, onCheckedChange = { ocrEnabled = it })
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            OutlinedTextField(
-                                value = ocrToken,
-                                onValueChange = { ocrToken = it },
-                                label = { Text(if (state.settings.ocrTokenConfigured) "已配置 OCR Token（留空保持不变）" else "Byrdocs OCR Token") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Button(onClick = { onSaveOcr(ocrEnabled, ocrToken.isNotBlank()) }, modifier = Modifier.fillMaxWidth()) {
-                                Text("保存 OCR 设置")
-                            }
-                        }
-                    }
-                }
+            } else if (retries > 0) {
+                handler.postDelayed({ selectLoginMode(view, url, navId, retries - 1) }, 500L)
+            } else if (scanMode) {
+                statusText = "扫码控件暂未加载，可点「加载扫码页」重试或用「密码登录」"
             }
         }
     }
-}
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun JwglLoginScreen(
-    onBack: () -> Unit,
-    onLoginSuccess: (String) -> Unit,
-) {
-    var userNo by remember { mutableStateOf("2099000001") }
-    var password by remember { mutableStateOf("") }
-    var rememberPwd by remember { mutableStateOf(true) }
+    fun updateQrLayout(view: WebView, url: String, navId: Int) {
+        if (!scanMode || !isCurrentPage(view, url, navId)) return
+        val focus = focusQr
+        view.evaluateJavascript(BuptCasWebHelper.qrLayoutScript(focus)) { result ->
+            if (!scanMode || !isCurrentPage(view, url, navId)) return@evaluateJavascript
+            if (focus && focusQr && qrTabSelected && result == "\"focused\"") {
+                statusText = "请按学校页面提示扫码"
+            }
+            handler.postDelayed({ updateQrLayout(view, url, navId) }, 800L)
+        }
+    }
+
+    fun loadMode(scan: Boolean) {
+        val wv = webViewRef ?: return
+        if (ticketHandled) return
+        handler.removeCallbacksAndMessages(null)
+        scanMode = scan
+        focusQr = scan
+        pageModeApplied = false
+        qrTabSelected = false
+        navCounter++
+        wv.stopLoading()
+        val baseUa = normalUserAgent.ifBlank { wv.settings.userAgentString }
+        wv.settings.userAgentString = if (scan) BuptCasWebHelper.desktopUserAgent(baseUa) else baseUa
+        wv.settings.useWideViewPort = false
+        wv.settings.loadWithOverviewMode = false
+        statusText = if (scan) "正在加载学校扫码页…" else "正在加载学校密码登录页…"
+        wv.loadUrl(BuptCasWebHelper.startUrl(renew))
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            disposed = true
+            handler.removeCallbacksAndMessages(null)
+            webViewRef?.stopLoading()
+            webViewRef?.destroy()
+            webViewRef = null
+        }
+    }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("移动教务登录（JWGL）") },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                title = {
+                    Column {
+                        Text("教学云认证", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(statusText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
+                actions = {
+                    IconButton(onClick = { loadMode(scanMode) }) {
+                        Icon(Icons.Rounded.Refresh, "重新加载")
+                    }
+                },
             )
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            BlCard {
-                Text("本地直连 jwglweixin.bupt.edu.cn（AES-ECB + 双重 Base64 编码）", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(value = userNo, onValueChange = { userNo = it }, label = { Text("学号") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("移动教务密码") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("在 Keystore 加密记住密码以自动续登", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = rememberPwd, onCheckedChange = { rememberPwd = it })
-                }
-                Spacer(Modifier.height(6.dp))
-                Text("提示：若连接超时，请确认已连接校园网或校园 VPN。", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = { onLoginSuccess("移动教务演示登录成功，已校验 18 个教学周") }, modifier = Modifier.fillMaxWidth()) {
-                    Text("登录并同步课表")
+            if (state.isAuthBusy) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            // v1.3.3 mode toolbar: 加载扫码页 | 完整页/放大二维码 | 密码登录
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (scanMode) {
+                    Button(
+                        onClick = { loadMode(true) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    ) { Text("加载扫码页") }
+                    OutlinedButton(
+                        onClick = {
+                            focusQr = !focusQr
+                            webViewRef?.evaluateJavascript(BuptCasWebHelper.qrLayoutScript(focusQr), null)
+                            statusText = if (focusQr) "正在适配扫码区…" else "正在查看学校完整认证页"
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    ) { Text(if (focusQr) "完整页" else "放大二维码") }
+                    OutlinedButton(
+                        onClick = { loadMode(false) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    ) { Text("密码登录") }
+                } else {
+                    OutlinedButton(
+                        onClick = { loadMode(true) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    ) { Text("切回扫码登录") }
+                    Button(
+                        onClick = { loadMode(false) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    ) { Text("刷新密码页") }
                 }
             }
+
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(16.dp)),
+                factory = { ctx ->
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    WebView(ctx).apply {
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        webViewRef = this
+                        normalUserAgent = settings.userAgentString
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.setSupportZoom(true)
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        settings.useWideViewPort = false
+                        settings.loadWithOverviewMode = false
+                        settings.userAgentString = BuptCasWebHelper.desktopUserAgent(normalUserAgent)
+
+                        webViewClient = object : WebViewClient() {
+                            private fun interceptMainFrame(url: String?): Boolean {
+                                if (ticketHandled || url.isNullOrBlank()) return false
+                                val ticket = CasTicket.extractCallbackTicket(url)
+                                if (ticket != null) {
+                                    ticketHandled = true
+                                    handler.removeCallbacksAndMessages(null)
+                                    stopLoading()
+                                    statusText = "已获取认证票据，正在登录教学云…"
+                                    onTicketCaptured(ticket)
+                                    return true
+                                }
+                                if (CasTicket.isSchoolUrl(url)) {
+                                    return false
+                                }
+                                statusText = "已阻止跳转到北邮统一认证以外的地址"
+                                return true
+                            }
+
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                // CRITICAL (from v1.3.3 HomeworkFlow): only filter main-frame navigation so QR subframes load freely!
+                                val req = request ?: return false
+                                return req.isForMainFrame && interceptMainFrame(req.url?.toString())
+                            }
+
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                val wv = view ?: return
+                                if (wv !== webViewRef) return
+                                navCounter++
+                                pageModeApplied = false
+                                if (interceptMainFrame(url)) {
+                                    wv.stopLoading()
+                                } else {
+                                    statusText = if (scanMode) "正在加载学校扫码页…" else "北邮统一认证 · 密码登录"
+                                }
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                val wv = view ?: return
+                                if (wv !== webViewRef || pageModeApplied || url.isNullOrBlank() || url != wv.url || !BuptCasWebHelper.isEntry(url)) {
+                                    return
+                                }
+                                pageModeApplied = true
+                                val currentNav = navCounter
+                                if (scanMode) {
+                                    updateQrLayout(wv, url, currentNav)
+                                }
+                                selectLoginMode(wv, url, currentNav, 8)
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?,
+                            ) {
+                                if (view === webViewRef && request?.isForMainFrame == true) {
+                                    statusText = "无法打开北邮统一认证页面，请检查网络后重试"
+                                }
+                            }
+                        }
+                        loadUrl(BuptCasWebHelper.startUrl(renew))
+                    }
+                },
+            )
         }
     }
 }
@@ -400,53 +417,53 @@ fun GatewayConfigScreen(
     onSave: (ConnectionMode, String) -> Unit,
 ) {
     var mode by remember { mutableStateOf(state.settings.connectionMode) }
-    var url by remember { mutableStateOf(state.settings.gatewayUrl.ifBlank { "https://bupt-gateway.example.workers.dev" }) }
+    var url by remember { mutableStateOf(state.settings.gatewayUrl) }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("连接模式与自建聚合网关") },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                title = { Text("连接模式") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
             )
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             BlCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Security, null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
-                    Text("默认使用本地直连，零第三方服务器信任。", style = MaterialTheme.typography.titleMedium)
+                    Text("默认直连学校官方域名", style = MaterialTheme.typography.titleMedium)
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = mode == ConnectionMode.DIRECT,
                         onClick = { mode = ConnectionMode.DIRECT },
                         shape = SegmentedButtonDefaults.itemShape(0, 2),
-                    ) { Text("官方直连（默认）") }
+                    ) { Text("官方直连") }
                     SegmentedButton(
                         selected = mode == ConnectionMode.GATEWAY,
                         onClick = { mode = ConnectionMode.GATEWAY },
                         shape = SegmentedButtonDefaults.itemShape(1, 2),
-                    ) { Text("自建聚合网关") }
+                    ) { Text("自建网关") }
                 }
                 if (mode == ConnectionMode.GATEWAY) {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = url,
                         onValueChange = { url = it },
-                        label = { Text("HTTPS 网关基址（bupt-gateway）") },
+                        label = { Text("HTTPS 网关地址") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(6.dp))
-                    Text("支持 WebCal .ics 日历订阅、校外反代、D1 课程反查共享缓存（零明文密码存储）。", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = { onSave(mode, url) }, modifier = Modifier.fillMaxWidth()) { Text("保存配置") }
+                Spacer(Modifier.height(14.dp))
+                Button(onClick = { onSave(mode, url) }, modifier = Modifier.fillMaxWidth()) { Text("保存") }
             }
         }
     }
@@ -460,38 +477,52 @@ fun SyncCenterScreen(
     onSyncAll: () -> Unit,
 ) {
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("同步中心（近 20 条记录）") },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                title = { Text("同步中心") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
             )
         },
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (state.isSyncing) {
+                item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+            }
             item {
-                Button(onClick = onSyncAll, modifier = Modifier.fillMaxWidth()) {
-                    Text("立即触发全源前台同步（遵守防重入与限流）")
+                Button(onClick = onSyncAll, enabled = !state.isSyncing, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (state.isSyncing) "正在同步…" else "同步全部已登录账号")
                 }
             }
-            items(state.syncLogs, key = { it.id }) { log ->
-                BlCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            if (log.success) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = if (log.success) BlThemeTokens.extendedColors.success else MaterialTheme.colorScheme.error,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(log.sourceLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-                                Text(log.timeLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.syncLogs.isEmpty()) {
+                item {
+                    BlCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Text("暂无同步记录", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            } else {
+                items(state.syncLogs, key = { it.id }) { log ->
+                    BlCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                if (log.success) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = if (log.success) BlThemeTokens.extendedColors.success else MaterialTheme.colorScheme.error,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(log.sourceLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                                    Text(log.timeLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(log.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(log.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }

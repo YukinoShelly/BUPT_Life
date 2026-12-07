@@ -285,7 +285,7 @@ export async function listCurrentSites(userinfo: UcloudUserInfo, deps: UcloudDep
   const apiBase = (deps.apiBaseUrl ?? UCLOUD_API_BASE).replace(/\/$/, '');
   const url = `${apiBase}/ykt-site/site/list/student/current?size=999&current=1&userId=${encodeURIComponent(userinfo.user_id)}&siteRoleCode=2`;
   const resp = await fetchImpl(url, {
-    headers: { Authorization: PORTAL_BASIC, 'Blade-Auth': userinfo.access_token },
+    headers: studentHeaders(userinfo.access_token),
     signal: deps.signal,
   });
   const body = (await resp.json()) as any;
@@ -342,8 +342,7 @@ async function fetchSiteHomeworks(userinfo: UcloudUserInfo, siteId: string, deps
   const resp = await fetchImpl(`${apiBase}/ykt-site/work/student/list`, {
     method: 'POST',
     headers: {
-      Authorization: PORTAL_BASIC,
-      'Blade-Auth': userinfo.access_token,
+      ...studentHeaders(userinfo.access_token),
       'Content-Type': 'application/json;charset=UTF-8',
     },
     body: JSON.stringify(keyword ? { siteId, keyword, current: 1, size: 5 } : { siteId, current: 1, size: 9999 }),
@@ -443,8 +442,8 @@ export async function getUndoneListTriaged(
     if (cache && toCache.length > 0) await cache.setBatch(toCache);
   }
 
-  // Bounded expired detail probe (<= 20)
-  const expired = items.filter((i) => i.deadlineState === 'expired').slice(0, MAX_EXPIRED_LOOKUPS);
+  // Bounded expired detail probe (<= 20) — ONLY for HOMEWORK (type === 3)
+  const expired = items.filter((i) => i.type === 3 && i.deadlineState === 'expired').slice(0, MAX_EXPIRED_LOOKUPS);
   for (let i = 0; i < expired.length; i += 5) {
     const batch = expired.slice(i, i + 5);
     const details = await Promise.all(

@@ -267,7 +267,7 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = false,
     val showWeekend: Boolean = true,
-    val showGhostCourses: Boolean = true,
+    val showGhostCourses: Boolean = false,
     val connectionMode: ConnectionMode = ConnectionMode.DIRECT,
     val gatewayUrl: String = "",
     val ocrEnabled: Boolean = false,
@@ -284,4 +284,55 @@ fun formatCents(cents: Long): String {
     val fen = abs % 100
     val sign = if (cents < 0) "-" else ""
     return "$sign¥$yuan.${fen.toString().padStart(2, '0')}"
+}
+
+/**
+ * Official BUPT 14-section daily bell schedule (matching v1.3.3) and clean empty-term helper.
+ */
+object BuptBellSchedule {
+    val sections: List<SectionTime> = listOf(
+        SectionTime(1, LocalTime.of(8, 0), LocalTime.of(8, 45)),
+        SectionTime(2, LocalTime.of(8, 50), LocalTime.of(9, 35)),
+        SectionTime(3, LocalTime.of(9, 50), LocalTime.of(10, 35)),
+        SectionTime(4, LocalTime.of(10, 40), LocalTime.of(11, 25)),
+        SectionTime(5, LocalTime.of(11, 30), LocalTime.of(12, 15)),
+        SectionTime(6, LocalTime.of(13, 0), LocalTime.of(13, 45)),
+        SectionTime(7, LocalTime.of(13, 50), LocalTime.of(14, 35)),
+        SectionTime(8, LocalTime.of(14, 45), LocalTime.of(15, 30)),
+        SectionTime(9, LocalTime.of(15, 40), LocalTime.of(16, 25)),
+        SectionTime(10, LocalTime.of(16, 35), LocalTime.of(17, 20)),
+        SectionTime(11, LocalTime.of(17, 25), LocalTime.of(18, 10)),
+        SectionTime(12, LocalTime.of(18, 30), LocalTime.of(19, 15)),
+        SectionTime(13, LocalTime.of(19, 20), LocalTime.of(20, 5)),
+        SectionTime(14, LocalTime.of(20, 10), LocalTime.of(20, 55)),
+    )
+
+    fun inferSectionRange(start: LocalTime, end: LocalTime): Pair<Int, Int> {
+        val startSec = sections.minByOrNull { kotlin.math.abs(java.time.Duration.between(it.start, start).toMinutes()) }?.section ?: 1
+        val endSec = sections.minByOrNull { kotlin.math.abs(java.time.Duration.between(it.end, end).toMinutes()) }?.section ?: startSec
+        return startSec to endSec.coerceAtLeast(startSec)
+    }
+
+    fun defaultTerm(today: LocalDate): Term {
+        val monday = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val academicYear = if (today.monthValue >= 8) {
+            "${today.year}-${today.year + 1}-1"
+        } else {
+            "${today.year - 1}-${today.year}-2"
+        }
+        return Term(
+            id = academicYear,
+            name = "北京邮电大学 · $academicYear",
+            startDate = monday,
+            totalWeeks = 18,
+            currentWeek = 1,
+            suggestedStartDate = null,
+        )
+    }
+
+    fun maskStudentId(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.length <= 4) return trimmed
+        return trimmed.take(4) + "****" + trimmed.takeLast(2)
+    }
 }

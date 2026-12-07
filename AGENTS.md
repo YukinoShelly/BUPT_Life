@@ -5,8 +5,8 @@
 ## 代码导航
 
 ### 1. Android 原生工程（`android/`）
-- `android/app/`：Jetpack Compose 5-Tab 主应用（`today` / `timetable` / `todo` / `life` / `me`），沿用原版暖纸张/赤陶配色与 `mascot_avatar.png`、`mascot_ledger.png`、`ic_launcher` 资源。
-- `android/core/model/`：纯 JVM 领域模型（`CampusModels.kt`）、聚合日程构建（`AgendaBuilder.kt`）与预览数据（`MockCampusSeed.kt`）。
+- `android/app/`：Jetpack Compose 4-Tab 主应用（`today` / `timetable` / `todo` / `life`）+ Google 风格账号侧边栏（`AccountNavigationDrawerSheet`），内置 Android Keystore 加密凭据库（`CredentialVault`）、本地持久化（`LocalAppStore`）与真实后端接入层（`RealCampusRepository`），沿用原版 v1.3.3 应用图标、14 节次课表网格与暖纸张/赤陶配色。
+- `android/core/model/`：纯 JVM 领域模型（`CampusModels.kt`）、聚合日程构建（`AgendaBuilder.kt`）与北邮 14 节次表（`BuptBellSchedule`）。
 - `android/core/designsystem/`：Material 3 主题（`BlTheme.kt`）、WCAG AA 12 色课表色板与通用组件（`BlComponents.kt`）。
 - `android/core/common/`：封闭错误结果 `CampusResult`、敏感信息脱敏 `Redactor`、校内域名白名单与 SSRF 拦截 `DomainGuard`。
 - `android/core/campus/`：
@@ -28,7 +28,7 @@
 ## 构建指令
 
 ```powershell
-# 编译全部 Android 核心模块并打包 mockDebug 预览包（缓存默认在 D:\BUPT_Life_Cache\gradle）
+# 编译全部 Android 核心模块并打包 APK（缓存默认在 D:\BUPT_Life_Cache\gradle）
 .\scripts\build-android.ps1
 
 # 启动本地模拟器预览
@@ -40,7 +40,7 @@
 
 ## 工程红线与约束
 
-1. **视觉一致性**：保持原版 `BUPT 生活` 暖纸张（`#F6F2EB` / `#FFFDF8`）、深咖卡片（`#26231E`）、赤陶强调（`#D86645`）与鼠尾草绿（`#3F7F60`）风格及原版吉祥物/图标资源。
+1. **视觉一致性**：保持原版 `BUPT 生活` v1.3.3 暖纸张（`#F6F2EB` / `#FFFDF8`）、深咖卡片（`#26231E`）、赤陶强调（`#D86645`）与鼠尾草绿（`#3F7F60`）风格及 v1.3.3 矢量应用图标。
 2. **协议与写入安全（R1–R9）**：
    - 不捏造未验证的校园接口；下载与 `/proxy/*` 严格校内域名白名单 + 私网 SSRF 防护。
    - 作业提交（R7）必须经过用户二次确认；`Unknown` 态在服务端状态核实前禁止直接重发提交。

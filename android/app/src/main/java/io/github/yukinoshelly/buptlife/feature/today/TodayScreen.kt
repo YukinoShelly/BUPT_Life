@@ -1,11 +1,7 @@
 package io.github.yukinoshelly.buptlife.feature.today
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import io.github.yukinoshelly.buptlife.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,24 +24,28 @@ import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.AddTask
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.MeetingRoom
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,7 +73,7 @@ private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 @Composable
 fun TodayScreen(
     state: AppUiState,
-    onOpenSyncCenter: () -> Unit,
+    onOpenDrawer: () -> Unit,
     onRefreshAll: () -> Unit,
     onOpenActivity: (String) -> Unit,
     onOpenTodoTab: () -> Unit,
@@ -85,6 +84,7 @@ fun TodayScreen(
     onQuickAddTodo: () -> Unit,
 ) {
     val agenda = state.todayAgenda
+    val cs = MaterialTheme.colorScheme
     val weekdayCn = when (agenda.date.dayOfWeek) {
         DayOfWeek.MONDAY -> "周一"
         DayOfWeek.TUESDAY -> "周二"
@@ -96,47 +96,35 @@ fun TodayScreen(
     }
 
     Scaffold(
+        containerColor = cs.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = cs.background),
+                navigationIcon = {
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(Icons.Rounded.Menu, contentDescription = "打开账号侧边栏")
+                    }
+                },
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(id = R.drawable.mascot_avatar),
-                            contentDescription = "BUPT生活",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(36.dp).clip(CircleShape),
+                    Column {
+                        Text(
+                            text = "${agenda.date.monthValue}月${agenda.date.dayOfMonth}日 $weekdayCn",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
                         )
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "${agenda.date.monthValue}月${agenda.date.dayOfMonth}日 $weekdayCn",
-                                style = MaterialTheme.typography.titleLarge,
-                            )
-                            Text(
-                                text = "第 ${agenda.week} 周 · ${state.term.name}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            text = "第 ${agenda.week} 周",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant,
+                        )
                     }
                 },
                 actions = {
-                    IconButton(onClick = onRefreshAll) {
-                        Icon(Icons.Rounded.Sync, contentDescription = "前台刷新全部校园源")
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .padding(end = 12.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable(onClick = onOpenSyncCenter),
-                        color = BlThemeTokens.extendedColors.successContainer,
+                    IconButton(
+                        onClick = if (state.isJwglConnected || state.isUcloudConnected) onRefreshAll else onOpenDrawer,
+                        enabled = !state.isSyncing,
                     ) {
-                        Text(
-                            text = "已同步",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = BlThemeTokens.extendedColors.onSuccessContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
+                        Icon(Icons.Rounded.Sync, contentDescription = "同步")
                     }
                 },
             )
@@ -144,80 +132,58 @@ fun TodayScreen(
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            if (state.isSyncing) {
+                item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+            }
+
             agenda.goingNow?.let { site ->
-                item {
-                    GoingNowBanner(site = site, onClick = onOpenUcloudCourses)
-                }
+                item { GoingNowBanner(site = site, onClick = onOpenUcloudCourses) }
             }
 
             item {
                 NextClassCard(
                     state = agenda.nextClass,
                     onClickCourse = { onOpenTimetableTab() },
-                    onImportOrSync = onOpenTimetableTab,
+                    onImportOrSync = if (state.isJwglConnected) onRefreshAll else onOpenDrawer,
                 )
+            }
+
+            // Clean 4-column airy quick action strip
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    QuickActionTile("记一笔", Icons.Rounded.Payments, Modifier.weight(1f), onOpenLedger)
+                    QuickActionTile("新待办", Icons.Rounded.AddTask, Modifier.weight(1f), onQuickAddTodo)
+                    QuickActionTile("空教室", Icons.Rounded.MeetingRoom, Modifier.weight(1f)) { onOpenClassrooms(null, null) }
+                    QuickActionTile("教学云", Icons.Rounded.School, Modifier.weight(1f), onOpenUcloudCourses)
+                }
             }
 
             if (agenda.conflicts.isNotEmpty()) {
                 item {
-                    BlCard(containerColor = MaterialTheme.colorScheme.errorContainer) {
+                    BlCard(containerColor = cs.errorContainer, showBorder = false) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Rounded.WarningAmber,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                            )
+                            Icon(Icons.Rounded.WarningAmber, null, tint = cs.onErrorContainer, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "发现 ${agenda.conflicts.size} 处日程冲突",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = cs.onErrorContainer,
                             )
                         }
                         Spacer(Modifier.height(6.dp))
                         agenda.conflicts.forEach { c ->
                             Text(
                                 text = "• ${c.firstTitle} 与 ${c.secondTitle}（${c.overlapStart.format(TIME_FMT)}）",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onErrorContainer,
                             )
                         }
-                    }
-                }
-            }
-
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        AssistChip(
-                            onClick = onOpenLedger,
-                            label = { Text("记一笔") },
-                            leadingIcon = { Icon(Icons.Rounded.Payments, null, Modifier.size(18.dp)) },
-                        )
-                    }
-                    item {
-                        AssistChip(
-                            onClick = onQuickAddTodo,
-                            label = { Text("新建待办") },
-                            leadingIcon = { Icon(Icons.Rounded.AddTask, null, Modifier.size(18.dp)) },
-                        )
-                    }
-                    item {
-                        AssistChip(
-                            onClick = { onOpenClassrooms(null, null) },
-                            label = { Text("查空教室") },
-                            leadingIcon = { Icon(Icons.Rounded.MeetingRoom, null, Modifier.size(18.dp)) },
-                        )
-                    }
-                    item {
-                        AssistChip(
-                            onClick = onOpenUcloudCourses,
-                            label = { Text("教学云课程") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Assignment, null, Modifier.size(18.dp)) },
-                        )
                     }
                 }
             }
@@ -225,8 +191,8 @@ fun TodayScreen(
             if (agenda.urgentActivities.isNotEmpty()) {
                 item {
                     BlSectionHeader(
-                        title = "24 小时内紧急待办 (${agenda.urgentActivities.size})",
-                        actionLabel = "全部待办",
+                        title = "紧急截止",
+                        actionLabel = "查看全部",
                         onActionClick = onOpenTodoTab,
                     )
                 }
@@ -239,22 +205,33 @@ fun TodayScreen(
                 }
             }
 
-            item {
-                BlSectionHeader(title = "今日时间线")
-            }
+            item { BlSectionHeader(title = "今日日程") }
 
-            items(agenda.timeline) { entry ->
-                TimelineEntryCard(
-                    entry = entry,
-                    onClickActivity = onOpenActivity,
-                    onFindClassroomForGap = { start, end -> onOpenClassrooms(start, end) },
-                )
+            if (agenda.timeline.isEmpty()) {
+                item {
+                    BlCard {
+                        Text("今天没有安排", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (state.isJwglConnected) "可点击上方「新待办」添加个人日程"
+                            else "从左上角打开侧边栏登录移动教务与教学云",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                items(agenda.timeline) { entry ->
+                    TimelineEntryCard(
+                        entry = entry,
+                        onClickActivity = onOpenActivity,
+                        onFindClassroomForGap = { start, end -> onOpenClassrooms(start, end) },
+                    )
+                }
             }
 
             if (agenda.upcomingExams.isNotEmpty()) {
-                item {
-                    BlSectionHeader(title = "近期考试倒计时")
-                }
+                item { BlSectionHeader(title = "近期考试") }
                 items(agenda.upcomingExams, key = { it.id }) { exam ->
                     val days = exam.date?.let { ChronoUnit.DAYS.between(agenda.date, it) } ?: 0
                     BlCard {
@@ -265,10 +242,11 @@ fun TodayScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(exam.courseName, style = MaterialTheme.typography.titleMedium)
+                                Spacer(Modifier.height(2.dp))
                                 Text(
-                                    "${exam.date} ${exam.start?.format(TIME_FMT) ?: ""} · ${exam.location} · 座位 ${exam.seat}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    "${exam.date} ${exam.start?.format(TIME_FMT) ?: ""} · ${exam.location}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
                                 )
                             }
                             BlChip(
@@ -280,7 +258,34 @@ fun TodayScreen(
                 }
             }
 
-            item { Spacer(Modifier.height(16.dp)) }
+            item { Spacer(Modifier.height(12.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = cs.surfaceContainer,
+        border = androidx.compose.foundation.BorderStroke(1.dp, cs.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 14.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(icon, contentDescription = label, tint = cs.primary, modifier = Modifier.size(22.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = cs.onSurface, maxLines = 1)
         }
     }
 }
@@ -299,36 +304,23 @@ private fun UrgentActivityRow(
     }
     val bucket = activity.bucket(now)
     val badge = when {
-        bucket == DeadlineBucket.OVERDUE_LATE_ALLOWED -> "已逾期·可补交" to ChipTone.ERROR
+        bucket == DeadlineBucket.OVERDUE_LATE_ALLOWED -> "可补交" to ChipTone.ERROR
         activity.dueTime != null -> {
             val hours = Duration.between(now, activity.dueTime).toHours().coerceAtLeast(1)
-            "还剩 ${hours} 小时" to ChipTone.WARNING
+            "${hours}h 内" to ChipTone.WARNING
         }
         else -> "即将截止" to ChipTone.WARNING
     }
     BlCard(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                icon,
-                contentDescription = activity.type.label,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp),
-            )
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = activity.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${activity.courseName} · ${activity.teachers}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(activity.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (activity.courseName.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(activity.courseName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
             }
             Spacer(Modifier.width(8.dp))
             BlChip(label = badge.first, tone = badge.second)
@@ -357,33 +349,25 @@ private fun TimelineEntryCard(
     ) {
         Text(
             text = entry.startTime.format(TIME_FMT),
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
             color = cs.onSurfaceVariant,
-            modifier = Modifier.width(48.dp),
+            modifier = Modifier.width(46.dp),
         )
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(dotColor),
-        )
-        Spacer(Modifier.width(10.dp))
+        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+        Spacer(Modifier.width(12.dp))
         when (entry) {
             is AgendaEntry.ClassItem -> {
                 BlCard(
                     modifier = Modifier.weight(1f),
                     containerColor = if (entry.inProgress) cs.primaryContainer.copy(alpha = 0.55f) else cs.surfaceContainer,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(entry.course.name, style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(2.dp))
                             Text(
-                                "${entry.startTime.format(TIME_FMT)}–${entry.endTime.format(TIME_FMT)} · ${entry.meeting.location} · ${entry.course.teacher}",
-                                style = MaterialTheme.typography.bodyMedium,
+                                "${entry.startTime.format(TIME_FMT)}–${entry.endTime.format(TIME_FMT)} · ${entry.meeting.location}",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant,
                             )
                         }
@@ -395,18 +379,19 @@ private fun TimelineEntryCard(
             is AgendaEntry.EventItem -> {
                 BlCard(modifier = Modifier.weight(1f)) {
                     Text(entry.todo.title, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        "${entry.startTime.format(TIME_FMT)}–${entry.endTime.format(TIME_FMT)} · ${entry.todo.note.ifBlank { "本地日程" }}",
-                        style = MaterialTheme.typography.bodyMedium,
+                        "${entry.startTime.format(TIME_FMT)}–${entry.endTime.format(TIME_FMT)}",
+                        style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )
                 }
             }
 
             is AgendaEntry.ExamItem -> {
-                BlCard(modifier = Modifier.weight(1f), containerColor = cs.errorContainer) {
+                BlCard(modifier = Modifier.weight(1f), containerColor = cs.errorContainer, showBorder = false) {
                     Text("考试 · ${entry.exam.courseName}", style = MaterialTheme.typography.titleMedium, color = cs.onErrorContainer)
-                    Text("${entry.exam.location} · 座位 ${entry.exam.seat}", style = MaterialTheme.typography.bodyMedium, color = cs.onErrorContainer)
+                    Text("${entry.exam.location} · 座位 ${entry.exam.seat}", style = MaterialTheme.typography.bodySmall, color = cs.onErrorContainer)
                 }
             }
 
@@ -414,20 +399,11 @@ private fun TimelineEntryCard(
                 BlCard(
                     modifier = Modifier.weight(1f),
                     containerColor = ext.warningContainer.copy(alpha = 0.65f),
+                    showBorder = false,
                     onClick = { onClickActivity(entry.activity.id) },
                 ) {
-                    Text(
-                        "截止 · ${entry.activity.title}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = ext.onWarningContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "${entry.activity.courseName} · ${entry.startTime.format(TIME_FMT)} 截止",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = ext.onWarningContainer.copy(alpha = 0.85f),
-                    )
+                    Text(entry.activity.title, style = MaterialTheme.typography.titleSmall, color = ext.onWarningContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${entry.activity.courseName} · ${entry.startTime.format(TIME_FMT)} 截止", style = MaterialTheme.typography.bodySmall, color = ext.onWarningContainer)
                 }
             }
 
@@ -435,9 +411,9 @@ private fun TimelineEntryCard(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(MaterialTheme.shapes.medium)
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { onFindClassroomForGap(entry.startTime, entry.endTime) },
-                    shape = MaterialTheme.shapes.medium,
+                    shape = RoundedCornerShape(14.dp),
                     color = cs.surfaceContainerLow,
                 ) {
                     Row(
@@ -445,20 +421,12 @@ private fun TimelineEntryCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column {
-                            Text(
-                                "课间空档 · ${entry.startTime.format(TIME_FMT)}–${entry.endTime.format(TIME_FMT)} (${entry.durationMinutes} 分钟)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = cs.primary,
-                            )
-                            Text(
-                                "点击查看该时段全程空闲教室并加入自习",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.onSurfaceVariant,
-                            )
-                        }
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = cs.primary)
+                        Text(
+                            "空档 ${entry.durationMinutes} 分钟 · 找自习教室",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.primary,
+                        )
+                        Icon(Icons.Rounded.ChevronRight, null, tint = cs.primary, modifier = Modifier.size(18.dp))
                     }
                 }
             }

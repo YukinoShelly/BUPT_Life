@@ -15,23 +15,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 200
-        versionName = "2.0.0-alpha.1"
-    }
-
-    flavorDimensions += "env"
-    productFlavors {
-        create("mock") {
-            dimension = "env"
-            applicationIdSuffix = ".mock"
-            versionNameSuffix = "-mock"
-            resValue("string", "app_name", "BUPT生活（演示）")
-            buildConfigField("boolean", "USE_MOCK_DATA", "true")
-        }
-        create("prod") {
-            dimension = "env"
-            resValue("string", "app_name", "BUPT生活")
-            buildConfigField("boolean", "USE_MOCK_DATA", "false")
-        }
+        versionName = "2.0.0"
     }
 
     buildTypes {
@@ -67,6 +51,9 @@ android {
 
 dependencies {
     implementation(project(":core:model"))
+    implementation(project(":core:common"))
+    implementation(project(":core:campus"))
+    implementation(project(":core:importer"))
     implementation(project(":core:designsystem"))
 
     implementation(libs.androidx.core.ktx)
@@ -78,6 +65,5 @@ dependencies {
     implementation(libs.androidx.compose.material3.window.size)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
-
-    testImplementation(libs.junit)
+    implementation(libs.okhttp)
 }

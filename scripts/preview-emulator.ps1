@@ -16,12 +16,12 @@ $Emulator = Join-Path $Sdk 'emulator\emulator.exe'
 $PlatformTools = 'C:\Program Files (x86)\Android\android-sdk\platform-tools'
 $Adb = Join-Path $PlatformTools 'adb.exe'
 $Serial = "emulator-$Port"
-$Apk = Join-Path $RepoRoot 'android\app\build\outputs\apk\mock\debug\app-mock-debug.apk'
-$Pkg = 'io.github.yukinoshelly.buptlife.mock'
+$Apk = Join-Path $RepoRoot 'android\app\build\outputs\apk\debug\app-debug.apk'
+$Pkg = 'io.github.yukinoshelly.buptlife'
 $Activity = "$Pkg/io.github.yukinoshelly.buptlife.MainActivity"
 
 if (!$SkipBuild) {
-    & (Join-Path $PSScriptRoot 'build-android.ps1') -Tasks @(':app:assembleMockDebug')
+    & (Join-Path $PSScriptRoot 'build-android.ps1') -Tasks @(':app:assembleDebug')
 }
 if (!(Test-Path $Apk)) { throw "APK not found: $Apk" }
 if (!(Test-Path $Emulator)) { throw "Emulator binary not found: $Emulator" }

@@ -1,6 +1,8 @@
 package io.github.yukinoshelly.buptlife.feature.todo
 
-import androidx.compose.foundation.clickable
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Assignment
@@ -22,15 +25,19 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Quiz
-import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -48,10 +55,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,8 +79,8 @@ import io.github.yukinoshelly.buptlife.core.designsystem.component.ChipTone
 import io.github.yukinoshelly.buptlife.core.designsystem.theme.BlThemeTokens
 import io.github.yukinoshelly.buptlife.core.model.Activity
 import io.github.yukinoshelly.buptlife.core.model.ActivityType
+import io.github.yukinoshelly.buptlife.core.model.CampusAccountKind
 import io.github.yukinoshelly.buptlife.core.model.DeadlineBucket
-import io.github.yukinoshelly.buptlife.core.model.DraftAttachment
 import io.github.yukinoshelly.buptlife.core.model.SubmissionStage
 import io.github.yukinoshelly.buptlife.core.model.SubmitStatus
 import java.time.format.DateTimeFormatter
@@ -82,6 +91,7 @@ private val DT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm
 @Composable
 fun TodoScreen(
     state: AppUiState,
+    onOpenDrawer: () -> Unit,
     onRefreshUcloud: () -> Unit,
     onOpenActivity: (String) -> Unit,
     onOpenWorksPatrol: () -> Unit,
@@ -89,29 +99,55 @@ fun TodoScreen(
     onToggleTodo: (String) -> Unit,
     onAddTodo: (String, String, Boolean) -> Unit,
 ) {
-    var segment by remember { mutableIntStateOf(0) } // 0=全部 1=作业 2=考试 3=我的
+    var segment by remember { mutableIntStateOf(0) } // 0=全部 1=作业 2=考试 3=个人
     var expandBlocked by remember { mutableStateOf(false) }
     var expandDone by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
-    val segments = listOf("全部", "作业", "考试", "我的")
+    var menuExpanded by remember { mutableStateOf(false) }
+    val segments = listOf("全部", "作业", "考试", "个人")
 
     val now = state.now
     val grouped = state.activities.groupBy { it.bucket(now) }
+    val cs = MaterialTheme.colorScheme
 
     Scaffold(
+        containerColor = cs.background,
         topBar = {
             TopAppBar(
-                title = { Text("待办与教学云") },
-                actions = {
-                    TextButton(onClick = onOpenWorksPatrol) {
-                        Icon(Icons.AutoMirrored.Rounded.FactCheck, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("全课巡检")
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = cs.background),
+                navigationIcon = {
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(Icons.Rounded.Menu, contentDescription = "打开校园账号侧边栏")
                     }
-                    TextButton(onClick = onOpenUcloudCourses) {
-                        Icon(Icons.Rounded.School, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("课程")
+                },
+                title = { Text("待办", fontWeight = FontWeight.Bold) },
+                actions = {
+                    IconButton(
+                        onClick = if (state.isUcloudConnected) onRefreshUcloud else onOpenDrawer,
+                        enabled = !state.isSyncing,
+                    ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = "刷新教学云")
+                    }
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "更多")
+                        }
+                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            DropdownMenuItem(
+                                text = { Text("全课作业巡检") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenWorksPatrol()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("我的教学云课程") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenUcloudCourses()
+                                },
+                            )
+                        }
                     }
                 },
             )
@@ -124,9 +160,12 @@ fun TodoScreen(
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (state.isSyncing) {
+                item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+            }
             item {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     segments.forEachIndexed { idx, label ->
@@ -139,23 +178,15 @@ fun TodoScreen(
                 }
             }
 
-            item {
-                BlCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("教学云 · 12 分钟前同步", style = MaterialTheme.typography.labelLarge)
-                            Text(
-                                "今日列表额度剩余 4/6 · 过期项已自动探测补交策略",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IconButton(onClick = onRefreshUcloud) {
-                            Icon(Icons.Rounded.Sync, contentDescription = "刷新教学云")
+            if (!state.isUcloudConnected && (segment == 0 || segment == 1)) {
+                item {
+                    BlCard(onClick = onOpenDrawer) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("教学云未登录", style = MaterialTheme.typography.titleSmall)
+                                Text("打开左侧边栏登录以同步作业与测验", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            }
+                            Text("去登录", style = MaterialTheme.typography.labelLarge, color = cs.primary)
                         }
                     }
                 }
@@ -203,25 +234,48 @@ fun TodoScreen(
                         items(completed, key = { it.id }) { ActivityCard(it, ChipTone.SUCCESS, it.status.label, onOpenActivity) }
                     }
                 }
+
+                if (state.activities.isEmpty()) {
+                    item {
+                        BlCard {
+                            Text("暂无教学云作业或活动", style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                if (state.isUcloudConnected) "点击上方刷新按钮同步未完成列表，或使用「全课巡检」扫描所有在修课程。"
+                                else "登录教学云账号即可同步真实作业与测验。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
 
             if (segment == 0 || segment == 2) {
                 item { BlSectionHeader("考试安排 (${state.exams.size})") }
-                items(state.exams, key = { it.id }) { exam ->
-                    BlCard {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(exam.courseName, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    "${exam.date} ${exam.start}–${exam.end} · ${exam.location} · 座位 ${exam.seat}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                if (state.exams.isEmpty()) {
+                    item {
+                        BlCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                            Text("暂无考试安排（登录移动教务并同步后自动加载）", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                } else {
+                    items(state.exams, key = { it.id }) { exam ->
+                        BlCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(exam.courseName, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "${exam.date ?: "日期待定"} ${exam.start ?: ""}–${exam.end ?: ""} · ${exam.location} · 座位 ${exam.seat}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                BlChip(exam.type.ifBlank { "考试" }, ChipTone.WARNING)
                             }
-                            BlChip(exam.type, ChipTone.WARNING)
                         }
                     }
                 }
@@ -229,22 +283,30 @@ fun TodoScreen(
 
             if (segment == 0 || segment == 3) {
                 item { BlSectionHeader("我的本地待办与日程 (${state.todos.size})") }
-                items(state.todos, key = { it.id }) { todo ->
-                    BlCard {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = todo.done, onCheckedChange = { onToggleTodo(todo.id) })
-                            Spacer(Modifier.width(6.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = todo.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    textDecoration = if (todo.done) TextDecoration.LineThrough else TextDecoration.None,
-                                )
-                                if (todo.note.isNotBlank()) {
-                                    Text(todo.note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (state.todos.isEmpty()) {
+                    item {
+                        BlCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                            Text("暂无本地待办，点击右下角「+」新建。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                } else {
+                    items(state.todos, key = { it.id }) { todo ->
+                        BlCard {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = todo.done, onCheckedChange = { onToggleTodo(todo.id) })
+                                Spacer(Modifier.width(6.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = todo.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        textDecoration = if (todo.done) TextDecoration.LineThrough else TextDecoration.None,
+                                    )
+                                    if (todo.note.isNotBlank()) {
+                                        Text(todo.note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
+                                BlChip(todo.origin.name, ChipTone.NEUTRAL)
                             }
-                            BlChip(todo.origin.name, ChipTone.NEUTRAL)
                         }
                     }
                 }
@@ -306,7 +368,7 @@ private fun ActivityCard(
                 Text(activity.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "${activity.courseName} · ${activity.teachers}",
+                    "${activity.courseName.ifBlank { "未知课程" }}${if (activity.teachers.isNotBlank()) " · ${activity.teachers}" else ""}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -329,6 +391,8 @@ private fun ActivityCard(
 fun WorksPatrolScreen(
     state: AppUiState,
     onBack: () -> Unit,
+    onRunPatrol: () -> Unit,
+    onOpenUcloudLogin: () -> Unit,
     onOpenActivity: (String) -> Unit,
 ) {
     var filter by remember { mutableStateOf("all") }
@@ -337,12 +401,18 @@ fun WorksPatrolScreen(
         .filter { query.isBlank() || it.courseName.contains(query, ignoreCase = true) || it.title.contains(query, ignoreCase = true) }
     val submitted = works.filter { it.status == SubmitStatus.SUBMITTED || it.status == SubmitStatus.GRADED }
     val unsubmitted = works.filter { it.status == SubmitStatus.NOT_SUBMITTED }
+    val failedCount = state.patrolResult?.failedCourses?.size ?: 0
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("全课已交/未交巡检 (works)") },
+                title = { Text("全课已交/未交巡检") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
+                actions = {
+                    IconButton(onClick = onRunPatrol, enabled = state.isUcloudConnected && !state.isLoadingPatrol) {
+                        Icon(Icons.Rounded.Refresh, "立即执行全课巡检")
+                    }
+                },
             )
         },
     ) { innerPadding ->
@@ -351,19 +421,36 @@ fun WorksPatrolScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item {
-                BlCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
-                    Text(
-                        "已扫描 ${state.ucloudCourses.size} 门在修课程（并发窗口=5）",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "已提交 ${submitted.size} 份 · 未提交 ${unsubmitted.size} 份 · 0 门失败",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
+            if (state.isLoadingPatrol) {
+                item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+            }
+            if (!state.isUcloudConnected) {
+                item {
+                    BlCard {
+                        Text("请先登录教学云账号", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = onOpenUcloudLogin) { Text("前往登录教学云") }
+                    }
+                }
+            } else {
+                item {
+                    BlCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                        Text(
+                            "在修课程 ${state.patrolResult?.courseCount ?: state.ucloudCourses.size} 门（并发窗口=5）",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "已提交 ${submitted.size} 份 · 未提交 ${unsubmitted.size} 份 · 失败 $failedCount 门",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Button(onClick = onRunPatrol, enabled = !state.isLoadingPatrol) {
+                            Text(if (state.isLoadingPatrol) "正在全课扫描…" else "开始全课巡检")
+                        }
+                    }
                 }
             }
             item {
@@ -382,12 +469,12 @@ fun WorksPatrolScreen(
                     FilterChip(selected = filter == "unsubmitted", onClick = { filter = "unsubmitted" }, label = { Text("未提交 (${unsubmitted.size})") })
                 }
             }
-            if (filter != "unsubmitted") {
-                item { BlSectionHeader("已提交清单（按提交时间降序）") }
+            if (filter != "unsubmitted" && submitted.isNotEmpty()) {
+                item { BlSectionHeader("已提交清单") }
                 items(submitted, key = { "sub-${it.id}" }) { ActivityCard(it, ChipTone.SUCCESS, "已提交", onOpenActivity) }
             }
-            if (filter != "submitted") {
-                item { BlSectionHeader("未提交清单（按截止时间升序）") }
+            if (filter != "submitted" && unsubmitted.isNotEmpty()) {
+                item { BlSectionHeader("未提交清单") }
                 items(unsubmitted, key = { "un-${it.id}" }) { ActivityCard(it, ChipTone.WARNING, "未提交", onOpenActivity) }
             }
         }
@@ -399,6 +486,8 @@ fun WorksPatrolScreen(
 fun UcloudCoursesScreen(
     state: AppUiState,
     onBack: () -> Unit,
+    onSyncUcloud: () -> Unit,
+    onOpenUcloudLogin: () -> Unit,
     onOpenActivity: (String) -> Unit,
 ) {
     var selectedSiteId by remember { mutableStateOf<String?>(null) }
@@ -408,6 +497,13 @@ fun UcloudCoursesScreen(
             TopAppBar(
                 title = { Text("我的教学云课程") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
+                actions = {
+                    if (state.isUcloudConnected) {
+                        IconButton(onClick = onSyncUcloud, enabled = !state.isSyncing) {
+                            Icon(Icons.Rounded.Refresh, "同步课程")
+                        }
+                    }
+                },
             )
         },
     ) { innerPadding ->
@@ -416,35 +512,47 @@ fun UcloudCoursesScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = selectedSiteId == null, onClick = { selectedSiteId = null }, label = { Text("全部课程") })
-                }
-            }
-            items(state.ucloudCourses, key = { it.siteId }) { course ->
-                val count = state.activities.count { it.siteId == course.siteId }
-                val undone = state.activities.count { it.siteId == course.siteId && it.status == SubmitStatus.NOT_SUBMITTED }
-                BlCard(
-                    containerColor = if (selectedSiteId == course.siteId) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                    onClick = { selectedSiteId = if (selectedSiteId == course.siteId) null else course.siteId },
-                ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(course.name, style = MaterialTheme.typography.titleMedium)
-                            Text("教师：${course.teachers} · siteId: ${course.siteId.takeLast(6)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        BlChip(if (undone > 0) "未交 $undone / 共 $count" else "全部完成 ($count)", if (undone > 0) ChipTone.WARNING else ChipTone.SUCCESS)
+            if (!state.isUcloudConnected && state.ucloudCourses.isEmpty()) {
+                item {
+                    BlCard {
+                        Text("尚未登录教学云", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = onOpenUcloudLogin) { Text("前往登录教学云") }
                     }
                 }
-            }
-            item { BlSectionHeader("课程活动（作业 / 测验 / 问卷）") }
-            items(filtered, key = { it.id }) { act ->
-                ActivityCard(
-                    activity = act,
-                    tone = if (act.status == SubmitStatus.NOT_SUBMITTED) ChipTone.WARNING else ChipTone.SUCCESS,
-                    badge = "${act.type.label} · ${act.status.label}",
-                    onClick = onOpenActivity,
-                )
+            } else {
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = selectedSiteId == null, onClick = { selectedSiteId = null }, label = { Text("全部课程 (${state.ucloudCourses.size})") })
+                    }
+                }
+                items(state.ucloudCourses, key = { it.siteId }) { course ->
+                    val count = state.activities.count { it.siteId == course.siteId }
+                    val undone = state.activities.count { it.siteId == course.siteId && it.status == SubmitStatus.NOT_SUBMITTED }
+                    BlCard(
+                        containerColor = if (selectedSiteId == course.siteId) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                        onClick = { selectedSiteId = if (selectedSiteId == course.siteId) null else course.siteId },
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(course.name, style = MaterialTheme.typography.titleMedium)
+                                Text("教师：${course.teachers.ifBlank { "未知" }}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            BlChip(if (undone > 0) "未交 $undone / 共 $count" else "共 $count 项", if (undone > 0) ChipTone.WARNING else ChipTone.SUCCESS)
+                        }
+                    }
+                }
+                if (filtered.isNotEmpty()) {
+                    item { BlSectionHeader("课程活动（作业 / 测验 / 问卷）") }
+                    items(filtered, key = { it.id }) { act ->
+                        ActivityCard(
+                            activity = act,
+                            tone = if (act.status == SubmitStatus.NOT_SUBMITTED) ChipTone.WARNING else ChipTone.SUCCESS,
+                            badge = "${act.type.label} · ${act.status.label}",
+                            onClick = onOpenActivity,
+                        )
+                    }
+                }
             }
         }
     }
@@ -456,12 +564,30 @@ fun ActivityDetailScreen(
     activity: Activity,
     state: AppUiState,
     onBack: () -> Unit,
+    onRefreshDetail: (String) -> Unit,
     onStartSubmit: (String) -> Unit,
-    onPreviewAttachment: (String) -> Unit,
+    onDownloadAttachment: (String, Uri) -> Unit,
 ) {
     var showRaw by remember { mutableStateOf(false) }
     var rawFilter by remember { mutableStateOf("") }
+    var pendingDownloadUrl by remember { mutableStateOf<String?>(null) }
     val (canSubmit, disabledReason) = activity.canSubmitInApp(state.now)
+
+    val saveFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri ->
+        val url = pendingDownloadUrl
+        pendingDownloadUrl = null
+        if (uri != null && !url.isNullOrBlank()) {
+            onDownloadAttachment(url, uri)
+        }
+    }
+
+    LaunchedEffect(activity.id) {
+        if (state.isUcloudConnected && activity.type == ActivityType.HOMEWORK && activity.content.isBlank()) {
+            onRefreshDetail(activity.id)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -469,6 +595,9 @@ fun ActivityDetailScreen(
                 title = { Text("活动详情") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
                 actions = {
+                    IconButton(onClick = { onRefreshDetail(activity.id) }, enabled = state.isUcloudConnected && state.loadingActivityId == null) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新详情")
+                    }
                     IconButton(onClick = { showRaw = !showRaw }) {
                         Icon(Icons.Rounded.Code, contentDescription = "查看原始平台字段 raw/fields")
                     }
@@ -495,6 +624,9 @@ fun ActivityDetailScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (state.loadingActivityId == activity.id) {
+                item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+            }
             item {
                 BlCard {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -505,7 +637,11 @@ fun ActivityDetailScreen(
                     Spacer(Modifier.height(10.dp))
                     Text(activity.title, style = MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.height(4.dp))
-                    Text("${activity.courseName} · ${activity.chapterName} · ${activity.teachers}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        listOf(activity.courseName, activity.chapterName, activity.teachers).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Spacer(Modifier.height(8.dp))
                     Text("截止时间：${activity.dueTime?.format(DT_FMT) ?: "未设置"}（北京时间）", style = MaterialTheme.typography.bodyMedium)
                     if (activity.totalNum > 0) {
@@ -528,14 +664,30 @@ fun ActivityDetailScreen(
                 BlCard {
                     Text("作业要求", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
-                    Text(activity.content, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        activity.content.ifBlank {
+                            if (activity.type == ActivityType.HOMEWORK) {
+                                "点击右上角刷新加载完整题目内容。"
+                            } else {
+                                "该项为${activity.type.label}，请在北邮教学云网页端查看并完成。"
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
                 }
             }
 
             if (activity.attachments.isNotEmpty()) {
                 item { BlSectionHeader("题目附件（白名单 *.bupt.edu.cn · 上限 100 MB）") }
                 items(activity.attachments, key = { it.id }) { att ->
-                    BlCard(onClick = { onPreviewAttachment(att.name) }) {
+                    BlCard(
+                        onClick = {
+                            if (att.previewUrl.isNotBlank()) {
+                                pendingDownloadUrl = att.previewUrl
+                                saveFileLauncher.launch(att.name.ifBlank { "attachment.${att.ext.ifBlank { "bin" }}" })
+                            }
+                        },
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.AttachFile, null)
                             Spacer(Modifier.width(10.dp))
@@ -543,7 +695,7 @@ fun ActivityDetailScreen(
                                 Text(att.name, style = MaterialTheme.typography.titleMedium)
                                 Text("${att.ext.uppercase()} · ${att.sizeLabel}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text("预览/保存", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Text("保存", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -579,17 +731,28 @@ fun ActivityDetailScreen(
 @Composable
 fun ActivitySubmitScreen(
     activity: Activity,
+    state: AppUiState,
     onBack: () -> Unit,
-    onSubmittedConfirmed: (String, Int) -> Unit,
+    onBeginDraft: (String) -> Unit,
+    onUpdateContent: (String) -> Unit,
+    onAttachFile: (Uri) -> Unit,
+    onRemoveFile: (Int) -> Unit,
+    onProceedConfirm: () -> Unit,
+    onBackToDraft: () -> Unit,
+    onConfirmSubmit: () -> Unit,
+    onVerifyUnknown: () -> Unit,
 ) {
-    var stage by remember { mutableStateOf(SubmissionStage.DRAFT) }
-    var textContent by remember { mutableStateOf("老师您好，实验报告三与抓包数据已附在附件中，请查收。") }
-    var simulateTimeout by remember { mutableStateOf(false) }
-    val attachments = remember {
-        mutableStateListOf(
-            DraftAttachment("a1", "2099000001_实验报告三.pdf", "本机文件 (SAF)", 2_410_000L, uploadedResourceId = "res_mock_881"),
-        )
+    LaunchedEffect(activity.id) {
+        onBeginDraft(activity.id)
     }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) onAttachFile(uri) }
+
+    val session = state.activeSubmission
+    val stage = session?.stage ?: SubmissionStage.DRAFT
+    val ucloudAcc = state.accounts.firstOrNull { it.kind == CampusAccountKind.UCLOUD }
 
     Scaffold(
         topBar = {
@@ -601,7 +764,8 @@ fun ActivitySubmitScreen(
                             SubmissionStage.CONFIRMING -> "确认提交（不可跳过）"
                             SubmissionStage.UNKNOWN -> "提交结果待回查（R7 保护）"
                             SubmissionStage.SUCCEEDED -> "提交已确认"
-                            else -> "提交进度"
+                            SubmissionStage.FAILED -> "提交未成功 · 可重试"
+                            else -> "正在提交…"
                         },
                     )
                 },
@@ -614,70 +778,80 @@ fun ActivitySubmitScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (state.isSubmitting) {
+                item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+            }
+
             when (stage) {
-                SubmissionStage.DRAFT -> {
+                SubmissionStage.DRAFT, SubmissionStage.FAILED -> {
+                    session?.lastError?.let { err ->
+                        item {
+                            BlCard(containerColor = MaterialTheme.colorScheme.errorContainer) {
+                                Text(err.userMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                            }
+                        }
+                    }
                     item {
                         BlCard {
                             Text(activity.title, style = MaterialTheme.typography.titleMedium)
-                            Text("${activity.courseName} · 草稿按账号隔离自动保存", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${activity.courseName} · 真实接口上传与提交", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     item {
                         OutlinedTextField(
-                            value = textContent,
-                            onValueChange = { textContent = it },
-                            label = { Text("作业文字说明") },
+                            value = session?.content.orEmpty(),
+                            onValueChange = onUpdateContent,
+                            label = { Text("作业文字说明（可选）") },
                             minLines = 3,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     item {
-                        BlSectionHeader("附件清单（单文件 ≤ 100 MB · 断点复用 resourceId）")
+                        BlSectionHeader("附件清单（单文件 ≤ 100 MB · 已传自动复用 resourceId）")
                     }
-                    items(attachments, key = { it.localId }) { att ->
-                        BlCard {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(att.displayName, style = MaterialTheme.typography.titleMedium)
-                                    Text("${att.sourceLabel} · ${(att.sizeBytes / 1024)} KB", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val files = session?.files.orEmpty()
+                    if (files.isEmpty()) {
+                        item {
+                            BlCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                Text("尚未添加附件，请点击下方选择本机文件。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    } else {
+                        itemsIndexed(files) { idx, att ->
+                            BlCard {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(att.filename, style = MaterialTheme.typography.titleMedium)
+                                        Text("${att.mimeType} · ${(att.bytes.size / 1024)} KB", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    BlChip(
+                                        label = if (att.uploadedResourceId != null) "已上传·免重传" else "待上传",
+                                        tone = if (att.uploadedResourceId != null) ChipTone.SUCCESS else ChipTone.NEUTRAL,
+                                    )
+                                    IconButton(onClick = { onRemoveFile(idx) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, "移除附件")
+                                    }
                                 }
-                                BlChip(
-                                    label = if (att.uploadedResourceId != null) "已上传·免重传" else "待上传",
-                                    tone = if (att.uploadedResourceId != null) ChipTone.SUCCESS else ChipTone.NEUTRAL,
-                                )
                             }
                         }
                     }
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    attachments += DraftAttachment("a${attachments.size + 1}", "tcp_capture_${attachments.size}.zip", "本机文件 (SAF)", 860_000L)
-                                },
-                            ) {
-                                Icon(Icons.Rounded.UploadFile, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("添加本机文件")
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    attachments += DraftAttachment("u${attachments.size + 1}", "appendix_from_url.pdf", "远程 URL 流式转传", 1_120_000L)
-                                },
-                            ) {
-                                Icon(Icons.Rounded.Link, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("添加 URL 附件")
-                            }
+                        OutlinedButton(
+                            onClick = { filePicker.launch(arrayOf("*/*")) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("选择本机文件（SAF）")
                         }
                     }
                     item {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("演示：模拟提交网络超时（验证 R7 回查）", style = MaterialTheme.typography.bodyMedium)
-                            Switch(checked = simulateTimeout, onCheckedChange = { simulateTimeout = it })
-                        }
-                    }
-                    item {
-                        Button(onClick = { stage = SubmissionStage.CONFIRMING }, modifier = Modifier.fillMaxWidth()) {
+                        val hasContent = !session?.content.isNullOrBlank() || files.isNotEmpty()
+                        Button(
+                            onClick = onProceedConfirm,
+                            enabled = hasContent && !state.isSubmitting,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             Text("下一步：核对账号与清单")
                         }
                     }
@@ -686,17 +860,22 @@ fun ActivitySubmitScreen(
                 SubmissionStage.CONFIRMING -> {
                     item {
                         BlCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
-                            Text("提交账号：测试同学（2099****01）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(
+                                "提交账号：${ucloudAcc?.realName.orEmpty().ifBlank { "未知" }}（${ucloudAcc?.studentIdMasked.orEmpty()}）",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
                             Spacer(Modifier.height(6.dp))
                             Text("作业：${activity.title}", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
                             Text("课程：${activity.courseName}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text("附件数：${attachments.size} 个（已校验 ≤ 100 MB）", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text("附件数：${session?.files?.size ?: 0} 个（均已校验 ≤ 100 MB）", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                     }
                     item {
                         BlCard(containerColor = BlThemeTokens.extendedColors.warningContainer) {
                             Text(
-                                "安全提示：提交后能否再次修改取决于教师设置。确认后将向教学云发起真实提交（演示模式走本地夹具）。",
+                                "安全提示：确认后将向北邮教学云（apiucloud.bupt.edu.cn）发起真实上传与作业提交，能否重复修改取决于教师设置。",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = BlThemeTokens.extendedColors.onWarningContainer,
                             )
@@ -704,20 +883,14 @@ fun ActivitySubmitScreen(
                     }
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedButton(onClick = { stage = SubmissionStage.DRAFT }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = onBackToDraft, enabled = !state.isSubmitting, modifier = Modifier.weight(1f)) {
                                 Text("返回修改")
                             }
                             Button(
-                                onClick = {
-                                    if (simulateTimeout) {
-                                        stage = SubmissionStage.UNKNOWN
-                                    } else {
-                                        onSubmittedConfirmed(activity.id, attachments.size)
-                                        stage = SubmissionStage.SUCCEEDED
-                                    }
-                                },
+                                onClick = onConfirmSubmit,
+                                enabled = !state.isSubmitting,
                                 modifier = Modifier.weight(1f),
-                            ) { Text("确认提交") }
+                            ) { Text(if (state.isSubmitting) "提交中…" else "确认提交") }
                         }
                     }
                 }
@@ -728,7 +901,7 @@ fun ActivitySubmitScreen(
                             Text("提交请求超时，结果暂不明确", style = MaterialTheme.typography.titleMedium, color = BlThemeTokens.extendedColors.onWarningContainer)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "为防止重复提交（规则 R7），已禁止直接重试提交。请先调用 submit-view 与 works 回查是否已落地。",
+                                "为防止重复提交（规则 R7），已禁止直接重提。请先向教学云回查本次作业的真实提交状态。",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = BlThemeTokens.extendedColors.onWarningContainer,
                             )
@@ -736,12 +909,10 @@ fun ActivitySubmitScreen(
                     }
                     item {
                         Button(
-                            onClick = {
-                                onSubmittedConfirmed(activity.id, attachments.size)
-                                stage = SubmissionStage.SUCCEEDED
-                            },
+                            onClick = onVerifyUnknown,
+                            enabled = !state.isSubmitting,
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("回查提交状态（submit-view + works）") }
+                        ) { Text(if (state.isSubmitting) "正在回查…" else "回查教学云提交状态") }
                     }
                 }
 
@@ -751,10 +922,10 @@ fun ActivitySubmitScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.CheckCircle, null, tint = BlThemeTokens.extendedColors.success)
                                 Spacer(Modifier.width(10.dp))
-                                Text("已核验提交成功（assignmentStatus = 0）", style = MaterialTheme.typography.titleMedium, color = BlThemeTokens.extendedColors.onSuccessContainer)
+                                Text("作业已提交成功", style = MaterialTheme.typography.titleMedium, color = BlThemeTokens.extendedColors.onSuccessContainer)
                             }
                             Spacer(Modifier.height(6.dp))
-                            Text("草稿已清理，待办列表与全课巡检清单已同步更新。", style = MaterialTheme.typography.bodyMedium, color = BlThemeTokens.extendedColors.onSuccessContainer)
+                            Text("待办列表与全课巡检状态已同步更新。", style = MaterialTheme.typography.bodyMedium, color = BlThemeTokens.extendedColors.onSuccessContainer)
                         }
                     }
                     item {
