@@ -615,7 +615,14 @@ export async function uploadFromRemoteUrl(
 
 export async function submitHomework(
   userinfo: UcloudUserInfo,
-  payload: { assignmentId: string; assignmentContent?: string; attachmentIds?: string[] },
+  payload: {
+    assignmentId: string;
+    assignmentContent?: string;
+    attachmentIds?: string[];
+    assignmentType?: number;
+    groupId?: string;
+    commitId?: string;
+  },
   deps: UcloudDeps = {},
 ) {
   const fetchImpl = deps.fetch ?? globalThis.fetch;
@@ -623,21 +630,21 @@ export async function submitHomework(
   if (!payload.assignmentId?.trim()) {
     throw new CampusError('invalid-arguments', 'assignmentId 不能为空', 400);
   }
+  const assignmentType = payload.assignmentType ?? 0;
   const resp = await fetchImpl(`${apiBase}/ykt-site/work/submit`, {
     method: 'POST',
     headers: {
-      Authorization: PORTAL_BASIC,
-      'Blade-Auth': userinfo.access_token,
+      ...studentHeaders(userinfo.access_token),
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
       assignmentId: payload.assignmentId,
-      assignmentType: 0,
+      assignmentType,
       assignmentContent: (payload.assignmentContent ?? '').trimEnd(),
       attachmentIds: payload.attachmentIds ?? [],
       userId: userinfo.user_id,
-      groupId: '',
-      commitId: '',
+      groupId: assignmentType === 1 ? (payload.groupId ?? '') : '',
+      commitId: payload.commitId ?? '',
     }),
     signal: deps.signal,
   });

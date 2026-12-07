@@ -270,6 +270,9 @@ class UcloudClient(
                             lateAllowed = det.lateAllowed,
                             status = resolvedStatus,
                             isGroupWork = det.isGroupWork,
+                            assignmentType = det.assignmentType,
+                            groupId = det.groupId,
+                            commitId = det.commitId,
                             content = cur.content.ifBlank { det.content },
                             attachments = cur.attachments.ifEmpty { det.attachments },
                             score = if (resolvedStatus == SubmitStatus.GRADED) det.score else null,
@@ -407,20 +410,23 @@ class UcloudClient(
             CampusResult.Ok(UploadResult(resourceId, preview, filename))
         }
 
-    /** Submit personal assignment (`/ykt-site/work/submit`). */
+    /** Submit personal or group assignment (`/ykt-site/work/submit`). */
     suspend fun submitAssignment(
         assignmentId: String,
         content: String,
         attachmentIds: List<String>,
+        assignmentType: Int = 0,
+        groupId: String = "",
+        commitId: String = "",
     ): CampusResult<Unit> = withAuthenticatedRetry { session ->
         val payload = buildJsonObject {
             put("assignmentId", assignmentId)
-            put("assignmentType", 0)
+            put("assignmentType", assignmentType)
             put("assignmentContent", content.trimEnd())
             put("attachmentIds", buildJsonArray { attachmentIds.forEach { add(JsonPrimitive(it)) } })
             put("userId", session.userId)
-            put("groupId", "")
-            put("commitId", "")
+            put("groupId", if (assignmentType == 1) positiveIdOrEmpty(groupId) else "")
+            put("commitId", positiveIdOrEmpty(commitId))
         }
         val req = ucloudPost(
             url = "${apiBaseUrl.trimEnd('/')}/ykt-site/work/submit",
@@ -622,8 +628,11 @@ class UcloudClient(
             else -> if (detailSubmitTimeStr.isNotEmpty()) SubmitStatus.SUBMITTED else SubmitStatus.UNKNOWN
         }
 
-        // Match v1.3.3 UcloudSessionClient.assignment(): ONLY query submit-view when status == SUBMITTED!
-        val submitView: JsonObject? = if (baseStatus == SubmitStatus.SUBMITTED) {
+        val assignmentType = JwglJson.text(data, "assignmentType").toIntOrNull() ?: 0
+        val isGroup = assignmentType == 1
+
+        // Query submit-view when already submitted (for earned score/comment) OR when group work needs groupId
+        val submitView: JsonObject? = if (baseStatus == SubmitStatus.SUBMITTED || isGroup) {
             val svUrl = "${apiBaseUrl.trimEnd('/')}/ykt-site/work/submit-view".toHttpUrl()
                 .newBuilder().addQueryParameter("assignmentId", assignmentId).build()
             executeApiJson(ucloudGet(svUrl.toString(), session.accessToken, student = true))
@@ -682,12 +691,21 @@ class UcloudClient(
         }
 
         val rawMap = data.entries.associate { (k, v) -> k to v.toString().trim('"') }
-        val assignmentType = JwglJson.text(data, "assignmentType")
-        val groupId = JwglJson.text(data, "groupId")
-        val teamId = JwglJson.text(data, "teamId")
-        val isGroup = (assignmentType != "0" && assignmentType.isNotEmpty()) ||
-            (groupId.isNotEmpty() && groupId != "0") ||
-            (teamId.isNotEmpty() && teamId != "0")
+        val groupInfoObj = data["groupInfo"] as? JsonObject
+        val resolvedGroupId = if (isGroup) {
+            listOf(
+                JwglJson.text(data, "groupId", "studentGroupId"),
+                JwglJson.text(groupInfoObj, "groupId", "id"),
+                JwglJson.text(submitView, "groupId", "studentGroupId"),
+                JwglJson.text(data, "teamId"),
+            ).map(::positiveIdOrEmpty).firstOrNull { it.isNotEmpty() }.orEmpty()
+        } else {
+            ""
+        }
+        val resolvedCommitId = listOf(
+            JwglJson.text(data, "commitId"),
+            JwglJson.text(submitView, "commitId"),
+        ).map(::positiveIdOrEmpty).firstOrNull { it.isNotEmpty() }.orEmpty()
         val totalNum = JwglJson.text(data, "totalNum").toIntOrNull() ?: 0
         val noSubmitNum = JwglJson.text(data, "noSubmitNum").toIntOrNull() ?: 0
 
@@ -705,6 +723,9 @@ class UcloudClient(
                 status = finalStatus,
                 lateAllowed = JwglJson.text(data, "isOvertimeCommit") == "0",
                 isGroupWork = isGroup,
+                assignmentType = assignmentType,
+                groupId = resolvedGroupId,
+                commitId = resolvedCommitId,
                 content = stripHtml(JwglJson.text(data, "assignmentContent")),
                 totalNum = totalNum,
                 submittedNum = (totalNum - noSubmitNum).coerceAtLeast(0),
@@ -784,6 +805,16 @@ class UcloudClient(
         bytes < 1024L -> "$bytes B"
         bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
         else -> String.format("%.1f MB", bytes.toDouble() / (1024.0 * 1024.0))
+    }
+
+    /** Filters out BladeX/UCloud unset sentinel IDs (`""`, `"0"`, `"-1"`, `"null"`). */
+    private fun positiveIdOrEmpty(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.isEmpty() || trimmed == "0" || trimmed == "-1" || trimmed.equals("null", ignoreCase = true)) {
+            ""
+        } else {
+            trimmed
+        }
     }
 
     private suspend fun fetchPreviewUrlInternal(session: UcloudTokenSession, resourceId: String): CampusResult<String> {
@@ -963,18 +994,24 @@ class SubmissionCoordinator(private val client: UcloudClient) {
                 lastError = CampusError.MutationFailed("submit", "请填写作业文字说明或至少添加一个附件"),
             )
         }
-        // Pre-submit platform eligibility check (matching v1.3.3 UcloudSessionClient.checkSubmission)
-        // Only abort if the server explicitly confirms submission is closed/already submitted/group work
+        // Pre-submit live eligibility check & resolve assignmentType / groupId / commitId
+        var submitType = 0
+        var submitGroupId = ""
+        var submitCommitId = ""
         when (val live = client.homeworkDetail(session.assignmentId)) {
             is CampusResult.Ok -> {
+                val det = live.value
                 val now = LocalDateTime.now(UcloudClient.CAMPUS_ZONE)
-                val (allowed, reason) = live.value.canSubmitInApp(now)
+                val (allowed, reason) = det.canSubmitInApp(now)
                 if (!allowed) {
                     return session.copy(
                         stage = SubmissionStage.FAILED,
-                        lastError = CampusError.Forbidden(reason ?: "教学云当前未开放此作业的个人提交"),
+                        lastError = CampusError.Forbidden(reason ?: "教学云当前未开放此作业的提交"),
                     )
                 }
+                submitType = det.assignmentType
+                submitGroupId = det.groupId
+                submitCommitId = det.commitId
             }
             is CampusResult.Err -> {
                 if (live.error is CampusError.SessionExpired) {
@@ -996,7 +1033,16 @@ class SubmissionCoordinator(private val client: UcloudClient) {
             }
         }
         val resourceIds = updatedFiles.mapNotNull { it.uploadedResourceId }
-        return when (val sub = client.submitAssignment(session.assignmentId, session.content, resourceIds)) {
+        return when (
+            val sub = client.submitAssignment(
+                assignmentId = session.assignmentId,
+                content = session.content,
+                attachmentIds = resourceIds,
+                assignmentType = submitType,
+                groupId = submitGroupId,
+                commitId = submitCommitId,
+            )
+        ) {
             is CampusResult.Ok -> session.copy(stage = SubmissionStage.SUCCEEDED, files = updatedFiles, lastError = null)
             is CampusResult.Err -> {
                 val nextStage = if (sub.error is CampusError.Timeout || sub.error is CampusError.Network) {

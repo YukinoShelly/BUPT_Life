@@ -639,7 +639,7 @@ fun ActivityDetailScreen(
             item {
                 BlCard {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        BlChip(activity.type.label, ChipTone.INFO)
+                        BlChip(if (activity.isGroupWork) "小组作业" else activity.type.label, ChipTone.INFO)
                         BlChip(activity.status.label, if (activity.status == SubmitStatus.NOT_SUBMITTED) ChipTone.WARNING else ChipTone.SUCCESS)
                         BlChip(if (activity.lateAllowed) "允许补交" else "不可补交", ChipTone.NEUTRAL)
                     }
@@ -902,6 +902,15 @@ fun ActivitySubmitScreen(
                             Spacer(Modifier.height(6.dp))
                             Text("作业：${activity.title}", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
                             Text("课程：${activity.courseName}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(
+                                text = if (activity.isGroupWork) {
+                                    "提交类型：小组作业${if (activity.groupId.isNotBlank()) "（小组 ${activity.groupId}）" else ""}"
+                                } else {
+                                    "提交类型：个人作业"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
                             Text("附件数：${session?.files?.size ?: 0} 个（均已校验 ≤ 100 MB）", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                     }

@@ -151,6 +151,9 @@ data class Activity(
     val status: SubmitStatus,
     val lateAllowed: Boolean,
     val isGroupWork: Boolean = false,
+    val assignmentType: Int = 0,
+    val groupId: String = "",
+    val commitId: String = "",
     val content: String,
     val totalNum: Int = 0,
     val submittedNum: Int = 0,
@@ -163,7 +166,6 @@ data class Activity(
     fun canSubmitInApp(now: LocalDateTime): Pair<Boolean, String?> {
         if (type != ActivityType.HOMEWORK) return false to "测验与问卷请在教学云网页端完成"
         if (status == SubmitStatus.SUBMITTED || status == SubmitStatus.GRADED) return false to "该作业已提交"
-        if (isGroupWork) return false to "小组作业请在教学云网页端提交"
         if (beginTime != null && now.isBefore(beginTime)) return false to "尚未到开始提交时间"
         if (dueTime != null && !now.isBefore(dueTime) && !lateAllowed) return false to "已截止且教师不允许补交"
         return true to null
