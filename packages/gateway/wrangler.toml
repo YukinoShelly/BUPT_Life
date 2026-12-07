@@ -1,0 +1,14 @@
+name = "bupt-life-gateway"
+main = "app.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Replace IDs with your own Cloudflare KV / D1 resources before deploying
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "REPLACE_WITH_YOUR_KV_ID"
+
+[[d1_databases]]
+binding = "UCLOUD_DB"
+database_name = "bupt-life-ucloud"
+database_id = "REPLACE_WITH_YOUR_D1_ID"
