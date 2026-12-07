@@ -1,6 +1,7 @@
 package io.github.yukinoshelly.buptlife.feature.todo
 
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -26,13 +27,18 @@ import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -78,6 +84,7 @@ import io.github.yukinoshelly.buptlife.core.designsystem.component.BlSectionHead
 import io.github.yukinoshelly.buptlife.core.designsystem.component.ChipTone
 import io.github.yukinoshelly.buptlife.core.designsystem.theme.BlThemeTokens
 import io.github.yukinoshelly.buptlife.core.model.Activity
+import io.github.yukinoshelly.buptlife.core.model.ActivityAttachment
 import io.github.yukinoshelly.buptlife.core.model.ActivityType
 import io.github.yukinoshelly.buptlife.core.model.CampusAccountKind
 import io.github.yukinoshelly.buptlife.core.model.DeadlineBucket
@@ -566,20 +573,22 @@ fun ActivityDetailScreen(
     onBack: () -> Unit,
     onRefreshDetail: (String) -> Unit,
     onStartSubmit: (String) -> Unit,
-    onDownloadAttachment: (String, Uri) -> Unit,
+    onPreviewAttachment: (ActivityAttachment) -> Unit,
+    onSaveAttachmentToDownloads: (ActivityAttachment) -> Unit,
+    onDownloadAttachment: (ActivityAttachment, Uri) -> Unit,
 ) {
     var showRaw by remember { mutableStateOf(false) }
     var rawFilter by remember { mutableStateOf("") }
-    var pendingDownloadUrl by remember { mutableStateOf<String?>(null) }
+    var pendingSaveAttachment by remember { mutableStateOf<ActivityAttachment?>(null) }
     val (canSubmit, disabledReason) = activity.canSubmitInApp(state.now)
 
     val saveFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*"),
     ) { uri ->
-        val url = pendingDownloadUrl
-        pendingDownloadUrl = null
-        if (uri != null && !url.isNullOrBlank()) {
-            onDownloadAttachment(url, uri)
+        val att = pendingSaveAttachment
+        pendingSaveAttachment = null
+        if (uri != null && att != null) {
+            onDownloadAttachment(att, uri)
         }
     }
 
@@ -678,24 +687,48 @@ fun ActivityDetailScreen(
             }
 
             if (activity.attachments.isNotEmpty()) {
-                item { BlSectionHeader("题目附件（白名单 *.bupt.edu.cn · 上限 100 MB）") }
+                item { BlSectionHeader("题目附件 · 支持图片 / PDF / PPT / Word 预览与下载") }
                 items(activity.attachments, key = { it.id }) { att ->
-                    BlCard(
-                        onClick = {
-                            if (att.previewUrl.isNotBlank()) {
-                                pendingDownloadUrl = att.previewUrl
-                                saveFileLauncher.launch(att.name.ifBlank { "attachment.${att.ext.ifBlank { "bin" }}" })
-                            }
-                        },
-                    ) {
+                    val ext = attachmentExtensionOf(att)
+                    val kind = attachmentKindOf(att)
+                    val attIcon = when (kind) {
+                        AttachmentPreviewKind.IMAGE -> Icons.Rounded.Image
+                        AttachmentPreviewKind.PDF -> Icons.Rounded.PictureAsPdf
+                        AttachmentPreviewKind.OFFICE, AttachmentPreviewKind.TEXT -> Icons.Rounded.Description
+                        AttachmentPreviewKind.OTHER -> Icons.Rounded.AttachFile
+                    }
+                    BlCard(onClick = { onPreviewAttachment(att) }) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.AttachFile, null)
+                            Icon(attIcon, contentDescription = kind.label, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(att.name, style = MaterialTheme.typography.titleMedium)
-                                Text("${att.ext.uppercase()} · ${att.sizeLabel}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(att.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    listOf(
+                                        ext.uppercase().ifBlank { kind.label },
+                                        att.sizeLabel,
+                                        "点击预览",
+                                    ).filter { it.isNotBlank() }.joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                            Text("保存", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            IconButton(onClick = { onPreviewAttachment(att) }) {
+                                Icon(Icons.Rounded.Visibility, contentDescription = "预览附件", tint = MaterialTheme.colorScheme.primary)
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                        onSaveAttachmentToDownloads(att)
+                                    } else {
+                                        pendingSaveAttachment = att
+                                        saveFileLauncher.launch(att.name.ifBlank { "attachment.${ext.ifBlank { "bin" }}" })
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = "下载保存到手机")
+                            }
                         }
                     }
                 }
@@ -762,7 +795,7 @@ fun ActivitySubmitScreen(
                         when (stage) {
                             SubmissionStage.DRAFT -> "提交作业 · 编辑草稿"
                             SubmissionStage.CONFIRMING -> "确认提交（不可跳过）"
-                            SubmissionStage.UNKNOWN -> "提交结果待回查（R7 保护）"
+                            SubmissionStage.UNKNOWN -> "提交状态待确认"
                             SubmissionStage.SUCCEEDED -> "提交已确认"
                             SubmissionStage.FAILED -> "提交未成功 · 可重试"
                             else -> "正在提交…"
@@ -901,7 +934,7 @@ fun ActivitySubmitScreen(
                             Text("提交请求超时，结果暂不明确", style = MaterialTheme.typography.titleMedium, color = BlThemeTokens.extendedColors.onWarningContainer)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "为防止重复提交（规则 R7），已禁止直接重提。请先向教学云回查本次作业的真实提交状态。",
+                                "为避免重复提交，当前已暂停重试，请先向教学云查询本次作业的最新状态。",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = BlThemeTokens.extendedColors.onWarningContainer,
                             )

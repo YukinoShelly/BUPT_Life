@@ -197,8 +197,8 @@ object JwglParsers {
             val end = parts.getOrNull(1)?.let(::parseTime) ?: start.plusMinutes(95)
             val roomsEl = obj["CLASSROOMS"] ?: obj["classrooms"]
             val rooms = when (roomsEl) {
-                is JsonArray -> roomsEl.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf(String::isNotEmpty) }
-                is JsonPrimitive -> roomsEl.content.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                is JsonArray -> roomsEl.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf(String::isNotEmpty) }.distinct()
+                is JsonPrimitive -> roomsEl.content.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
                 else -> emptyList()
             }
             if (nodeName.isNotEmpty()) {

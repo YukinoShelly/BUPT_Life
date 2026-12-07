@@ -126,7 +126,11 @@ data class ActivityAttachment(
     val ext: String,
     val sizeLabel: String,
     val previewUrl: String,
-)
+    val downloadUrl: String = "",
+) {
+    val bestDownloadUrl: String get() = downloadUrl.ifBlank { previewUrl }
+    val bestPreviewUrl: String get() = previewUrl.ifBlank { downloadUrl }
+}
 
 data class UcloudCourse(
     val siteId: String,

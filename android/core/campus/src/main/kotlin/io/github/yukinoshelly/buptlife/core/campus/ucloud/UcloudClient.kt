@@ -747,11 +747,43 @@ class UcloudClient(
             val base = baseResources.getValue(id)
             val meta = byIdMap[id]
             val name = JwglJson.text(meta, "name", "originalName", "fileName").ifEmpty { base.name }
-            val ext = JwglJson.text(meta, "ext").ifEmpty { base.ext }
-            val preview = previews[id].orEmpty()
-                .ifEmpty { JwglJson.text(meta, "downloadUrl", "url") }
-            ActivityAttachment(id, name, ext, base.sizeLabel, preview)
+            val ext = JwglJson.text(meta, "ext").ifEmpty { base.ext }.ifEmpty { name.substringAfterLast('.', "") }
+            val rawSize = JwglJson.text(meta, "fileSize", "size", "length").toLongOrNull()
+            val sizeLabel = rawSize?.takeIf { it > 0 }?.let(::formatBytes) ?: base.sizeLabel
+            val download = JwglJson.text(meta, "downloadUrl", "url")
+            val preview = previews[id].orEmpty().ifEmpty { download }
+            ActivityAttachment(id, name, ext, sizeLabel, preview, download)
         }
+    }
+
+    /** Resolve fresh `(previewUrl, downloadUrl)` pair on demand for an attachment resourceId. */
+    suspend fun resolveAttachmentUrls(resourceId: String): CampusResult<Pair<String, String>> =
+        withAuthenticatedRetry { session ->
+            val byIdUrl = "${apiBaseUrl.trimEnd('/')}/blade-source/resource/list/byId".toHttpUrl()
+                .newBuilder().addQueryParameter("resourceIds", resourceId).build()
+            val (previewRes, byIdRes) = coroutineScope {
+                val p = async { fetchPreviewUrlInternal(session, resourceId).getOrNull().orEmpty() }
+                val d = async {
+                    val arr = executeApiJson(ucloudGet(byIdUrl.toString(), session.accessToken, student = false))
+                        .getOrNull()?.get("data") as? JsonArray
+                    arr?.firstOrNull { (it as? JsonObject)?.let { o -> JwglJson.text(o, "id", "storageId", "resourceId") == resourceId } == true }
+                        ?.let { it as? JsonObject }
+                        ?.let { o -> JwglJson.text(o, "downloadUrl", "url") }
+                        .orEmpty()
+                }
+                p.await() to d.await()
+            }
+            if (previewRes.isEmpty() && byIdRes.isEmpty()) {
+                CampusResult.Err(CampusError.Upstream(404, null, "教学云未返回该附件的预览或下载地址"))
+            } else {
+                CampusResult.Ok(previewRes.ifEmpty { byIdRes } to byIdRes.ifEmpty { previewRes })
+            }
+        }
+
+    private fun formatBytes(bytes: Long): String = when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
+        else -> String.format("%.1f MB", bytes.toDouble() / (1024.0 * 1024.0))
     }
 
     private suspend fun fetchPreviewUrlInternal(session: UcloudTokenSession, resourceId: String): CampusResult<String> {
@@ -922,8 +954,33 @@ class SubmissionCoordinator(private val client: UcloudClient) {
     suspend fun confirmAndSubmit(session: SubmissionSession): SubmissionSession {
         if (session.stage != SubmissionStage.CONFIRMING) {
             return session.copy(
-                lastError = CampusError.Forbidden("必须先经过确认页才允许提交（R7）"),
+                lastError = CampusError.Forbidden("请先在确认页核对信息后再提交"),
             )
+        }
+        if (session.content.isBlank() && session.files.isEmpty()) {
+            return session.copy(
+                stage = SubmissionStage.FAILED,
+                lastError = CampusError.MutationFailed("submit", "请填写作业文字说明或至少添加一个附件"),
+            )
+        }
+        // Pre-submit platform eligibility check (matching v1.3.3 UcloudSessionClient.checkSubmission)
+        // Only abort if the server explicitly confirms submission is closed/already submitted/group work
+        when (val live = client.homeworkDetail(session.assignmentId)) {
+            is CampusResult.Ok -> {
+                val now = LocalDateTime.now(UcloudClient.CAMPUS_ZONE)
+                val (allowed, reason) = live.value.canSubmitInApp(now)
+                if (!allowed) {
+                    return session.copy(
+                        stage = SubmissionStage.FAILED,
+                        lastError = CampusError.Forbidden(reason ?: "教学云当前未开放此作业的个人提交"),
+                    )
+                }
+            }
+            is CampusResult.Err -> {
+                if (live.error is CampusError.SessionExpired) {
+                    return session.copy(stage = SubmissionStage.FAILED, lastError = live.error)
+                }
+            }
         }
         val updatedFiles = session.files.toMutableList()
         for (i in updatedFiles.indices) {

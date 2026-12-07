@@ -52,6 +52,7 @@ import io.github.yukinoshelly.buptlife.feature.timetable.TimetableScreen
 import io.github.yukinoshelly.buptlife.feature.today.TodayScreen
 import io.github.yukinoshelly.buptlife.feature.todo.ActivityDetailScreen
 import io.github.yukinoshelly.buptlife.feature.todo.ActivitySubmitScreen
+import io.github.yukinoshelly.buptlife.feature.todo.AttachmentPreviewScreen
 import io.github.yukinoshelly.buptlife.feature.todo.TodoScreen
 import io.github.yukinoshelly.buptlife.feature.todo.UcloudCoursesScreen
 import io.github.yukinoshelly.buptlife.feature.todo.WorksPatrolScreen
@@ -68,6 +69,7 @@ enum class MainTab(val label: String, val icon: ImageVector) {
 sealed interface SubRoute {
     data class ActivityDetail(val id: String) : SubRoute
     data class ActivitySubmit(val id: String) : SubRoute
+    data class AttachmentPreview(val activityId: String, val attachmentId: String) : SubRoute
     data object WorksPatrol : SubRoute
     data object UcloudCourses : SubRoute
     data object Ledger : SubRoute
@@ -189,7 +191,29 @@ fun BuptLifeAppRoot(vm: AppViewModel = viewModel()) {
                                                 onBack = pop,
                                                 onRefreshDetail = vm::refreshActivityDetail,
                                                 onStartSubmit = { backStack.add(SubRoute.ActivitySubmit(it)) },
+                                                onPreviewAttachment = { att ->
+                                                    backStack.add(SubRoute.AttachmentPreview(act.id, att.id))
+                                                },
+                                                onSaveAttachmentToDownloads = vm::saveAttachmentToDownloads,
                                                 onDownloadAttachment = vm::downloadAttachmentToUri,
+                                            )
+                                        } else pop()
+                                    }
+
+                                    is SubRoute.AttachmentPreview -> {
+                                        val att = state.activities
+                                            .firstOrNull { it.id == activeSub.activityId }
+                                            ?.attachments
+                                            ?.firstOrNull { it.id == activeSub.attachmentId }
+                                        if (att != null) {
+                                            AttachmentPreviewScreen(
+                                                attachment = att,
+                                                onBack = pop,
+                                                onLoadBytes = vm::loadAttachmentBytes,
+                                                onResolveUrls = vm::resolveAttachmentUrls,
+                                                onSaveToDownloads = vm::saveAttachmentToDownloads,
+                                                onSaveToUri = vm::downloadAttachmentToUri,
+                                                onShowMessage = vm::showMessage,
                                             )
                                         } else pop()
                                     }

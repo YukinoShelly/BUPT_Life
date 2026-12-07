@@ -199,7 +199,7 @@ class RealCampusRepository(
                     if (snap.canApplyTo(hasExistingJwgl)) {
                         snap
                     } else {
-                        warnings += "存在解析缺项，已按 R8 保护保留本地已有课表"
+                        warnings += "部分周次课程解析异常，已保留本地现有课表"
                         null
                     }
                 }
@@ -474,6 +474,9 @@ class RealCampusRepository(
 
     suspend fun downloadAttachment(url: String): CampusResult<ByteArray> =
         ucloudClient.downloadAttachment(url)
+
+    suspend fun resolveAttachmentUrls(resourceId: String): CampusResult<Pair<String, String>> =
+        ucloudClient.resolveAttachmentUrls(resourceId)
 
     suspend fun submitAssignment(session: SubmissionSession): SubmissionSession =
         submissionCoordinator.confirmAndSubmit(session)

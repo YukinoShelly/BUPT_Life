@@ -2,7 +2,11 @@ package io.github.yukinoshelly.buptlife
 
 import android.app.Application
 import android.content.ContentResolver
+import android.content.ContentValues
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,10 +15,12 @@ import io.github.yukinoshelly.buptlife.core.campus.ucloud.PendingUploadFile
 import io.github.yukinoshelly.buptlife.core.campus.ucloud.SubmissionSession
 import io.github.yukinoshelly.buptlife.core.campus.ucloud.UcloudClient
 import io.github.yukinoshelly.buptlife.core.campus.ucloud.WorksPatrolResult
+import io.github.yukinoshelly.buptlife.core.common.CampusError
 import io.github.yukinoshelly.buptlife.core.common.CampusResult
 import io.github.yukinoshelly.buptlife.core.model.AccountStatus
 import io.github.yukinoshelly.buptlife.core.model.AccountSummary
 import io.github.yukinoshelly.buptlife.core.model.Activity
+import io.github.yukinoshelly.buptlife.core.model.ActivityAttachment
 import io.github.yukinoshelly.buptlife.core.model.ActivityType
 import io.github.yukinoshelly.buptlife.core.model.AgendaBuilder
 import io.github.yukinoshelly.buptlife.core.model.AppSettings
@@ -754,10 +760,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun downloadAttachmentToUri(url: String, targetUri: Uri) {
+    suspend fun resolveAttachmentUrls(resourceId: String): CampusResult<Pair<String, String>> =
+        repo.resolveAttachmentUrls(resourceId)
+
+    suspend fun loadAttachmentBytes(attachment: ActivityAttachment): CampusResult<ByteArray> {
+        var url = attachment.bestDownloadUrl
+        if (url.isBlank()) {
+            when (val r = repo.resolveAttachmentUrls(attachment.id)) {
+                is CampusResult.Ok -> url = r.value.second.ifBlank { r.value.first }
+                is CampusResult.Err -> return r
+            }
+        }
+        if (url.isBlank()) {
+            return CampusResult.Err(CampusError.Upstream(404, null, "该附件缺少可用的下载地址"))
+        }
+        return repo.downloadAttachment(url)
+    }
+
+    fun downloadAttachmentToUri(attachment: ActivityAttachment, targetUri: Uri) {
         val resolver = getApplication<Application>().contentResolver
         viewModelScope.launch {
-            when (val res = repo.downloadAttachment(url)) {
+            showMessage("正在下载「${attachment.name}」…")
+            when (val res = loadAttachmentBytes(attachment)) {
                 is CampusResult.Ok -> {
                     val saved = withContext(Dispatchers.IO) {
                         runCatching {
@@ -766,13 +790,86 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }.isSuccess
                     }
-                    showMessage(if (saved) "附件已保存（${res.value.size / 1024} KB）" else "保存附件到本地失败")
+                    showMessage(if (saved) "附件已保存（${formatByteSize(res.value.size.toLong())}）" else "保存附件到本地失败")
                 }
                 is CampusResult.Err -> {
                     showMessage("下载失败：${res.error.userMessage}")
                 }
             }
         }
+    }
+
+    /** One-tap save original attachment directly into phone `Downloads/BUPTLife/` (API 29+ via MediaStore). */
+    fun saveAttachmentToDownloads(attachment: ActivityAttachment) {
+        val app = getApplication<Application>()
+        val resolver = app.contentResolver
+        viewModelScope.launch {
+            showMessage("正在下载「${attachment.name}」…")
+            when (val res = loadAttachmentBytes(attachment)) {
+                is CampusResult.Ok -> {
+                    val ext = attachment.ext.ifBlank { attachment.name.substringAfterLast('.', "") }
+                    val safeName = attachment.name
+                        .replace(Regex("""[\\/:*?"<>|]"""), "_")
+                        .ifBlank { "${attachment.id}.${ext.ifBlank { "bin" }}" }
+                    val mime = inferMimeFromName(safeName)
+                    val savedOk = withContext(Dispatchers.IO) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            runCatching {
+                                val values = ContentValues().apply {
+                                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/BUPTLife")
+                                    put(MediaStore.Downloads.IS_PENDING, 1)
+                                }
+                                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                    ?: error("MediaStore insert failed")
+                                resolver.openOutputStream(uri)?.use { out -> out.write(res.value) }
+                                    ?: error("Cannot open MediaStore stream")
+                                values.clear()
+                                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                                resolver.update(uri, values, null, null)
+                                true
+                            }.getOrDefault(false)
+                        } else {
+                            false
+                        }
+                    }
+                    showMessage(
+                        if (savedOk) "已保存到手机下载目录：Downloads/BUPTLife/$safeName（${formatByteSize(res.value.size.toLong())}）"
+                        else "直接保存失败，请点击「另存为」选择保存位置",
+                    )
+                }
+                is CampusResult.Err -> showMessage("下载失败：${res.error.userMessage}")
+            }
+        }
+    }
+
+    private fun formatByteSize(bytes: Long): String = when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
+        else -> String.format(java.util.Locale.ROOT, "%.1f MB", bytes.toDouble() / (1024.0 * 1024.0))
+    }
+
+    private fun inferMimeFromName(filename: String): String = when (filename.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)) {
+        "pdf" -> "application/pdf"
+        "doc" -> "application/msword"
+        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "ppt" -> "application/vnd.ms-powerpoint"
+        "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        "xls" -> "application/vnd.ms-excel"
+        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "webp" -> "image/webp"
+        "gif" -> "image/gif"
+        "txt", "log" -> "text/plain"
+        "md" -> "text/markdown"
+        "csv" -> "text/csv"
+        "json" -> "application/json"
+        "zip" -> "application/zip"
+        "rar" -> "application/vnd.rar"
+        "7z" -> "application/x-7z-compressed"
+        else -> "application/octet-stream"
     }
 
     // ─── R7 Real Submission Flow ────────────────────────────────────────────
@@ -874,14 +971,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     persistCurrentState()
+                    refreshActivityDetail(result.assignmentId)
                 }
                 SubmissionStage.UNKNOWN -> {
-                    appendSyncLog("教学云 · 作业提交状态不明", false, "网络异常，已按 R7 锁定等待回查")
+                    appendSyncLog("教学云 · 作业提交状态待确认", false, "网络超时，等待回查提交结果")
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
                             activeSubmission = result,
-                            snackbarMessage = "网络超时，请点击「回查提交状态」确认是否已落地（R7）",
+                            snackbarMessage = "网络超时，请点击「回查提交状态」确认是否已成功提交",
                         )
                     }
                     persistCurrentState()
@@ -956,7 +1054,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        val rawMime = resolver.getType(uri)
+        val mime = if (rawMime.isNullOrBlank() || rawMime == "application/octet-stream") {
+            inferMimeFromName(displayName)
+        } else {
+            rawMime
+        }
         return try {
             val out = ByteArrayOutputStream()
             resolver.openInputStream(uri)?.use { stream ->

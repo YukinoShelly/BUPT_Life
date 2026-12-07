@@ -3,6 +3,8 @@ package io.github.yukinoshelly.buptlife.feature.life
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
@@ -32,6 +36,8 @@ import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -60,8 +66,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.yukinoshelly.buptlife.AppUiState
 import io.github.yukinoshelly.buptlife.core.designsystem.component.BlCard
@@ -73,6 +81,7 @@ import io.github.yukinoshelly.buptlife.core.designsystem.component.RingProgress
 import io.github.yukinoshelly.buptlife.core.designsystem.theme.BlThemeTokens
 import io.github.yukinoshelly.buptlife.core.model.AgendaBuilder
 import io.github.yukinoshelly.buptlife.core.model.CampusId
+import io.github.yukinoshelly.buptlife.core.model.ClassroomSlot
 import io.github.yukinoshelly.buptlife.core.model.EntryType
 import io.github.yukinoshelly.buptlife.core.model.clampOccurrence
 import io.github.yukinoshelly.buptlife.core.model.formatCents
@@ -654,6 +663,25 @@ fun GradesScreen(
     }
 }
 
+private enum class ClassroomQueryMode(val label: String) {
+    BY_TIME("按时间段查"),
+    BY_ROOM("按教室查"),
+}
+
+private fun classroomBuildingOf(room: String): String {
+    val trimmed = room.trim()
+    val dash = trimmed.indexOfAny(charArrayOf('-', '－', '—', ' '))
+    if (dash > 0) return trimmed.substring(0, dash)
+    val prefix = trimmed.takeWhile { !it.isDigit() }.trim()
+    return prefix.ifEmpty { "其他" }
+}
+
+private data class ClassroomScheduleRow(
+    val room: String,
+    val building: String,
+    val freeSlotIndices: Set<Int>,
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ClassroomsScreen(
@@ -666,10 +694,30 @@ fun ClassroomsScreen(
     onAddStudyPlan: (String, LocalTime, LocalTime) -> Unit,
 ) {
     var campus by remember { mutableStateOf(CampusId.XITUCHENG) }
+    var queryMode by remember { mutableStateOf(ClassroomQueryMode.BY_TIME) }
+    var selectedSlotNames by remember(campus) { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedBuilding by remember(campus) { mutableStateOf("全部") }
+    var roomQuery by remember { mutableStateOf("") }
+    var onlyFreeNow by remember { mutableStateOf(false) }
+    var pendingRoomAction by remember { mutableStateOf<Triple<String, LocalTime, LocalTime>?>(null) }
+
     val slots = state.classrooms[campus].orEmpty()
-    val gapStart = initialStart ?: LocalTime.of(11, 30)
-    val gapEnd = initialEnd ?: LocalTime.of(14, 15)
-    val continuousFree = AgendaBuilder.intersectFreeClassrooms(slots, gapStart, gapEnd)
+    val nowTime = state.now.toLocalTime()
+    val cs = MaterialTheme.colorScheme
+    val ext = BlThemeTokens.extendedColors
+
+    // Pre-select slots matching initialStart..initialEnd or current time when data loads
+    LaunchedEffect(campus, slots) {
+        if (slots.isNotEmpty() && selectedSlotNames.none { name -> slots.any { it.nodeName == name } }) {
+            val matched = if (initialStart != null && initialEnd != null) {
+                slots.filter { it.startTime.isBefore(initialEnd) && it.endTime.isAfter(initialStart) }
+            } else {
+                val live = slots.filter { !nowTime.isBefore(it.startTime) && !nowTime.isAfter(it.endTime) }
+                if (live.isNotEmpty()) live else listOf(slots.first())
+            }
+            selectedSlotNames = matched.map { it.nodeName }.toSet()
+        }
+    }
 
     LaunchedEffect(campus, state.isJwglConnected) {
         if (state.isJwglConnected && state.classrooms[campus].isNullOrEmpty() && !state.isLoadingClassrooms) {
@@ -677,12 +725,58 @@ fun ClassroomsScreen(
         }
     }
 
+    val allRoomsIndexed = remember(slots) {
+        val map = LinkedHashMap<String, MutableSet<Int>>()
+        slots.forEachIndexed { idx, slot ->
+            slot.classrooms.forEach { room ->
+                map.getOrPut(room) { LinkedHashSet() }.add(idx)
+            }
+        }
+        map.entries
+            .map { (room, indices) -> ClassroomScheduleRow(room, classroomBuildingOf(room), indices) }
+            .sortedWith(compareBy<ClassroomScheduleRow> { it.building }.thenBy { it.room })
+    }
+
+    val buildings = remember(allRoomsIndexed) {
+        listOf("全部") + allRoomsIndexed.map { it.building }.distinct()
+    }
+
+    val currentSlotIndex = remember(slots, nowTime) {
+        slots.indexOfFirst { !nowTime.isBefore(it.startTime) && !nowTime.isAfter(it.endTime) }
+    }
+
+    val selectedSlots = slots.filter { it.nodeName in selectedSlotNames }
+    val timeModeRooms = remember(slots, selectedSlotNames, selectedBuilding, roomQuery) {
+        val targetSlots = if (selectedSlots.isEmpty()) slots else selectedSlots
+        if (targetSlots.isEmpty()) {
+            emptyList()
+        } else {
+            val shared = targetSlots.map { it.classrooms.toSet() }
+                .reduce { acc, set -> acc intersect set }
+                .sorted()
+            val q = roomQuery.trim()
+            shared.filter { room ->
+                (selectedBuilding == "全部" || classroomBuildingOf(room) == selectedBuilding) &&
+                    (q.isEmpty() || room.contains(q, ignoreCase = true))
+            }
+        }
+    }
+
+    val roomModeRows = remember(allRoomsIndexed, selectedBuilding, roomQuery, onlyFreeNow, currentSlotIndex) {
+        val q = roomQuery.trim()
+        allRoomsIndexed.filter { row ->
+            (selectedBuilding == "全部" || row.building == selectedBuilding) &&
+                (q.isEmpty() || row.room.contains(q, ignoreCase = true) || row.building.contains(q, ignoreCase = true)) &&
+                (!onlyFreeNow || (currentSlotIndex >= 0 && currentSlotIndex in row.freeSlotIndices))
+        }
+    }
+
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = cs.background,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                title = { Text("今日空教室") },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = cs.background),
+                title = { Text("今日空教室", fontWeight = FontWeight.Bold) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
                 actions = {
                     IconButton(onClick = { onQueryCampus(campus) }, enabled = !state.isLoadingClassrooms && state.isJwglConnected) {
@@ -695,76 +789,400 @@ fun ClassroomsScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (state.isLoadingClassrooms) {
                 item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
             }
+
+            // 1. Campus switcher
             item {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     CampusId.entries.forEachIndexed { idx, c ->
                         SegmentedButton(
                             selected = campus == c,
-                            onClick = { campus = c },
+                            onClick = {
+                                campus = c
+                                selectedBuilding = "全部"
+                            },
                             shape = SegmentedButtonDefaults.itemShape(idx, CampusId.entries.size),
                         ) { Text(c.displayName) }
                     }
                 }
             }
+
+            // 2. Dual query mode switcher: By Time vs By Room
+            item {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    ClassroomQueryMode.entries.forEachIndexed { idx, mode ->
+                        SegmentedButton(
+                            selected = queryMode == mode,
+                            onClick = { queryMode = mode },
+                            shape = SegmentedButtonDefaults.itemShape(idx, ClassroomQueryMode.entries.size),
+                            icon = {
+                                Icon(
+                                    imageVector = if (mode == ClassroomQueryMode.BY_TIME) Icons.Rounded.Schedule else Icons.Rounded.MeetingRoom,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                        ) { Text(mode.label) }
+                    }
+                }
+            }
+
             if (!state.isJwglConnected) {
                 item {
                     BlCard {
                         Text("请先登录移动教务", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(6.dp))
+                        Text("登录移动教务后，可实时按时间段或按教室查询今日空闲状态。", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        Spacer(Modifier.height(12.dp))
                         Button(onClick = onOpenJwglLogin) { Text("打开侧边栏登录") }
                     }
                 }
             } else if (slots.isEmpty() && !state.isLoadingClassrooms) {
                 item {
                     BlCard {
-                        Text("暂无 ${campus.displayName} 空教室数据", style = MaterialTheme.typography.titleMedium)
+                        Text("暂无 ${campus.displayName} 今日空教室数据", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(10.dp))
                         OutlinedButton(onClick = { onQueryCampus(campus) }) { Text("重新查询") }
                     }
                 }
-            } else {
-                if (continuousFree.isNotEmpty()) {
-                    item {
-                        BlCard(containerColor = MaterialTheme.colorScheme.primaryContainer, showBorder = false) {
+            } else if (slots.isNotEmpty()) {
+                // 3. Shared search input & building filter strip
+                item {
+                    OutlinedTextField(
+                        value = roomQuery,
+                        onValueChange = { roomQuery = it },
+                        placeholder = {
                             Text(
-                                "${gapStart.format(HHMM)}–${gapEnd.format(HHMM)} 全程空闲",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                if (queryMode == ClassroomQueryMode.BY_ROOM) "输入教室号或楼栋（如 教三-201 / N-201）"
+                                else "筛选教室关键词（可选）",
                             )
-                            Spacer(Modifier.height(8.dp))
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                continuousFree.forEach { room ->
-                                    OutlinedButton(onClick = { onAddStudyPlan(room, gapStart, gapEnd) }) { Text(room) }
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (roomQuery.isNotEmpty()) {
+                                IconButton(onClick = { roomQuery = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "清除")
                                 }
                             }
-                        }
-                    }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-                item { BlSectionHeader("按节次明细") }
-                items(slots, key = { it.nodeName }) { slot ->
-                    BlCard {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${slot.nodeName} · ${slot.startTime.format(HHMM)}–${slot.endTime.format(HHMM)}", style = MaterialTheme.typography.titleSmall)
-                            BlChip("${slot.classrooms.size} 间", ChipTone.SUCCESS)
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            slot.classrooms.forEach { room ->
+
+                if (buildings.size > 2) {
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(buildings) { b ->
                                 FilterChip(
-                                    selected = false,
-                                    onClick = { onAddStudyPlan(room, slot.startTime, slot.endTime) },
-                                    label = { Text(room) },
+                                    selected = selectedBuilding == b,
+                                    onClick = { selectedBuilding = b },
+                                    label = { Text(b) },
                                 )
                             }
                         }
                     }
                 }
+
+                if (queryMode == ClassroomQueryMode.BY_TIME) {
+                    // ─── Mode 1: By Time Period (Multi-select slots + continuous intersection) ───
+                    item {
+                        BlCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("选择查询时段（可多选求连续空闲）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = if (selectedSlots.isEmpty()) "全天交集" else "已选 ${selectedSlots.size} 段",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.primary,
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            // Quick time presets
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item {
+                                    FilterChip(
+                                        selected = currentSlotIndex >= 0 && selectedSlotNames == setOf(slots[currentSlotIndex].nodeName),
+                                        enabled = currentSlotIndex >= 0,
+                                        onClick = {
+                                            if (currentSlotIndex >= 0) {
+                                                selectedSlotNames = setOf(slots[currentSlotIndex].nodeName)
+                                            }
+                                        },
+                                        label = { Text("当前时段") },
+                                    )
+                                }
+                                item {
+                                    val morning = slots.filter { it.endTime <= LocalTime.of(12, 30) }.map { it.nodeName }.toSet()
+                                    FilterChip(
+                                        selected = morning.isNotEmpty() && selectedSlotNames == morning,
+                                        enabled = morning.isNotEmpty(),
+                                        onClick = { selectedSlotNames = morning },
+                                        label = { Text("上午") },
+                                    )
+                                }
+                                item {
+                                    val afternoon = slots.filter { it.startTime >= LocalTime.of(12, 30) && it.endTime <= LocalTime.of(18, 20) }.map { it.nodeName }.toSet()
+                                    FilterChip(
+                                        selected = afternoon.isNotEmpty() && selectedSlotNames == afternoon,
+                                        enabled = afternoon.isNotEmpty(),
+                                        onClick = { selectedSlotNames = afternoon },
+                                        label = { Text("下午") },
+                                    )
+                                }
+                                item {
+                                    val evening = slots.filter { it.startTime >= LocalTime.of(18, 20) }.map { it.nodeName }.toSet()
+                                    FilterChip(
+                                        selected = evening.isNotEmpty() && selectedSlotNames == evening,
+                                        enabled = evening.isNotEmpty(),
+                                        onClick = { selectedSlotNames = evening },
+                                        label = { Text("晚间") },
+                                    )
+                                }
+                                item {
+                                    val allSet = slots.map { it.nodeName }.toSet()
+                                    FilterChip(
+                                        selected = selectedSlotNames == allSet,
+                                        onClick = { selectedSlotNames = allSet },
+                                        label = { Text("全天空闲") },
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                slots.forEach { slot ->
+                                    val chosen = slot.nodeName in selectedSlotNames
+                                    FilterChip(
+                                        selected = chosen,
+                                        onClick = {
+                                            selectedSlotNames = if (chosen && selectedSlotNames.size > 1) {
+                                                selectedSlotNames - slot.nodeName
+                                            } else if (chosen) {
+                                                selectedSlotNames
+                                            } else {
+                                                selectedSlotNames + slot.nodeName
+                                            }
+                                        },
+                                        label = { Text("${slot.nodeName} (${slot.startTime.format(HHMM)}–${slot.endTime.format(HHMM)})") },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val rangeStart = (selectedSlots.minOfOrNull { it.startTime } ?: slots.first().startTime)
+                    val rangeEnd = (selectedSlots.maxOfOrNull { it.endTime } ?: slots.last().endTime)
+
+                    item {
+                        BlSectionHeader(
+                            title = "${rangeStart.format(HHMM)}–${rangeEnd.format(HHMM)} 连续空闲 (${timeModeRooms.size} 间)",
+                        )
+                    }
+
+                    if (timeModeRooms.isEmpty()) {
+                        item {
+                            BlCard {
+                                Text("所选时段暂无同时空闲的教室", style = MaterialTheme.typography.titleSmall)
+                                Spacer(Modifier.height(4.dp))
+                                Text("可减少勾选的时段或切换其他楼栋查看。", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            }
+                        }
+                    } else {
+                        val grouped = timeModeRooms.groupBy { classroomBuildingOf(it) }.entries.toList()
+                        items(grouped, key = { "b-${it.key}" }) { (building, rooms) ->
+                            BlCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(building, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    BlChip("${rooms.size} 间空闲", ChipTone.SUCCESS)
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    rooms.forEach { room ->
+                                        Surface(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { pendingRoomAction = Triple(room, rangeStart, rangeEnd) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = cs.surfaceContainerHigh,
+                                            border = BorderStroke(1.dp, cs.outlineVariant),
+                                        ) {
+                                            Text(
+                                                text = room,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // ─── Mode 2: By Classroom (Inspect every room's full-day timeline) ───
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "共匹配 ${roomModeRows.size} 间教室",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = cs.onSurfaceVariant,
+                            )
+                            FilterChip(
+                                selected = onlyFreeNow,
+                                enabled = currentSlotIndex >= 0,
+                                onClick = { onlyFreeNow = !onlyFreeNow },
+                                label = { Text("只看当前空闲") },
+                            )
+                        }
+                    }
+
+                    if (roomModeRows.isEmpty()) {
+                        item {
+                            BlCard {
+                                Text("未找到匹配的教室", style = MaterialTheme.typography.titleSmall)
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "请尝试缩短教室号关键词（如输入 201 或 教三），或关闭「只看当前空闲」。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        items(roomModeRows, key = { "r-${it.room}" }) { row ->
+                            val freeNow = currentSlotIndex >= 0 && currentSlotIndex in row.freeSlotIndices
+                            BlCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = row.room,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = "${row.building} · 今日空闲 ${row.freeSlotIndices.size} / ${slots.size} 个时段",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    }
+                                    BlChip(
+                                        label = if (freeNow) "当前空闲" else "空闲 ${row.freeSlotIndices.size} 段",
+                                        tone = if (freeNow) ChipTone.SUCCESS else ChipTone.NEUTRAL,
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    slots.forEachIndexed { idx, slot ->
+                                        val isFree = idx in row.freeSlotIndices
+                                        Surface(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .then(
+                                                    if (isFree) {
+                                                        Modifier.clickable {
+                                                            pendingRoomAction = Triple(row.room, slot.startTime, slot.endTime)
+                                                        }
+                                                    } else Modifier,
+                                                ),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isFree) ext.successContainer else cs.surfaceContainerLow,
+                                            border = BorderStroke(
+                                                width = if (idx == currentSlotIndex) 1.5.dp else 0.8.dp,
+                                                color = when {
+                                                    idx == currentSlotIndex -> cs.primary
+                                                    isFree -> ext.success.copy(alpha = 0.35f)
+                                                    else -> cs.outlineVariant
+                                                },
+                                            ),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                            ) {
+                                                Text(
+                                                    text = "${slot.nodeName} · ${if (isFree) "空闲" else "有课"}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (isFree) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (isFree) ext.onSuccessContainer else cs.onSurfaceVariant.copy(alpha = 0.7f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = "${slot.startTime.format(HHMM)}–${slot.endTime.format(HHMM)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isFree) ext.onSuccessContainer.copy(alpha = 0.85f) else cs.onSurfaceVariant.copy(alpha = 0.55f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
+            item { Spacer(Modifier.height(24.dp)) }
         }
+    }
+
+    pendingRoomAction?.let { (room, sTime, eTime) ->
+        AlertDialog(
+            onDismissRequest = { pendingRoomAction = null },
+            title = { Text(room) },
+            text = {
+                Text("空闲时段：${sTime.format(HHMM)}–${eTime.format(HHMM)}\n可将其加入今日自习日程，或切换到「按教室查」查看该教室全天占用情况。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRoomAction = null
+                        onAddStudyPlan(room, sTime, eTime)
+                    },
+                ) { Text("加入自习日程") }
+            },
+            dismissButton = {
+                Row {
+                    if (queryMode == ClassroomQueryMode.BY_TIME) {
+                        TextButton(
+                            onClick = {
+                                pendingRoomAction = null
+                                roomQuery = room
+                                selectedBuilding = "全部"
+                                onlyFreeNow = false
+                                queryMode = ClassroomQueryMode.BY_ROOM
+                            },
+                        ) { Text("查看全天时段") }
+                    }
+                    TextButton(onClick = { pendingRoomAction = null }) { Text("关闭") }
+                }
+            },
+        )
     }
 }

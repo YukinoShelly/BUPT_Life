@@ -116,6 +116,7 @@ private data class AttachmentDto(
     val ext: String,
     val sizeLabel: String,
     val previewUrl: String,
+    val downloadUrl: String = "",
 )
 
 @Serializable
@@ -357,7 +358,7 @@ class LocalAppStore(context: Context) {
                         submitTime = a.submitTime?.let { LocalDateTime.parse(it) },
                         score = a.score,
                         comment = a.comment,
-                        attachments = a.attachments.map { ActivityAttachment(it.id, it.name, it.ext, it.sizeLabel, it.previewUrl) },
+                        attachments = a.attachments.map { ActivityAttachment(it.id, it.name, it.ext, it.sizeLabel, it.previewUrl, it.downloadUrl) },
                         rawFields = a.rawFields,
                     )
                 }.getOrNull()
@@ -516,7 +517,7 @@ class LocalAppStore(context: Context) {
                     submitTime = a.submitTime?.toString(),
                     score = a.score,
                     comment = a.comment,
-                    attachments = a.attachments.map { AttachmentDto(it.id, it.name, it.ext, it.sizeLabel, it.previewUrl) },
+                    attachments = a.attachments.map { AttachmentDto(it.id, it.name, it.ext, it.sizeLabel, it.previewUrl, it.downloadUrl) },
                     rawFields = a.rawFields,
                 )
             },
