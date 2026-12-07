@@ -12,6 +12,9 @@ tasks.register("qa") {
     description = "Run unit tests and assemble mockDebug preview APK"
     dependsOn(
         ":core:model:test",
+        ":core:common:test",
+        ":core:campus:test",
+        ":core:importer:test",
         ":core:designsystem:testDebugUnitTest",
         ":app:testMockDebugUnitTest",
         ":app:assembleMockDebug",

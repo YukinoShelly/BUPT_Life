@@ -28,4 +28,7 @@ dependencyResolutionManagement {
 rootProject.name = "BUPTLife"
 include(":app")
 include(":core:model")
+include(":core:common")
+include(":core:campus")
+include(":core:importer")
 include(":core:designsystem")
