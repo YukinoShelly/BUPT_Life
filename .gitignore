@@ -3,6 +3,11 @@
 /.idea/
 /.vscode/
 /local.properties
+/android/local.properties
+/android/.gradle/
+/android/**/build/
+/android/.kotlin/
+keystore.properties
 .env
 .env.*
 *.apk
@@ -14,3 +19,4 @@
 *.p12
 __pycache__/
 *.pyc
+*.log
