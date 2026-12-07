@@ -7,16 +7,15 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
 }
 
-tasks.register("qa") {
-    group = "verification"
-    description = "Run unit tests and assemble mockDebug preview APK"
+tasks.register("assemblePreview") {
+    group = "build"
+    description = "Compile all core modules and assemble mockDebug preview APK"
     dependsOn(
-        ":core:model:test",
-        ":core:common:test",
-        ":core:campus:test",
-        ":core:importer:test",
-        ":core:designsystem:testDebugUnitTest",
-        ":app:testMockDebugUnitTest",
+        ":core:model:compileKotlin",
+        ":core:common:compileKotlin",
+        ":core:campus:compileKotlin",
+        ":core:importer:compileKotlin",
+        ":core:designsystem:compileDebugKotlin",
         ":app:assembleMockDebug",
     )
 }

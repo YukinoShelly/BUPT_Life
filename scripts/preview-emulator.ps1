@@ -21,7 +21,7 @@ $Pkg = 'io.github.yukinoshelly.buptlife.mock'
 $Activity = "$Pkg/io.github.yukinoshelly.buptlife.MainActivity"
 
 if (!$SkipBuild) {
-    & (Join-Path $PSScriptRoot 'build-and-test.ps1') -Tasks @(':app:assembleMockDebug')
+    & (Join-Path $PSScriptRoot 'build-android.ps1') -Tasks @(':app:assembleMockDebug')
 }
 if (!(Test-Path $Apk)) { throw "APK not found: $Apk" }
 if (!(Test-Path $Emulator)) { throw "Emulator binary not found: $Emulator" }

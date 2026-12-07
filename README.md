@@ -1,55 +1,80 @@
-# BUPT 生活 v1.3.3
+# BUPT 生活 (BUPT Life v2.0)
 
-BUPT 生活是面向北邮学生的非官方 Android 应用扩展。这个仓库包含新增功能的 Java 代码、供编译使用的接口桩、构建脚本和离线检查。构建时将扩展与读者自行提供的 BUPT 生活 v1.1.0 APK 的字节码和资源合并。
+面向北京邮电大学学生的校园生活与教学云一体化应用与聚合后端。v2.0 在保留原 **BUPT 生活** 全部日常能力（课表、今日日程、考试与成绩、空教室、账本、预算、运动）和温暖纸张视觉风格的基础上，全面重构为独立原生 **Jetpack Compose Android 客户端** + **Edge Gateway（Cloudflare Worker / D1）** + **13-Tool Agent（MCP）**，并整合了 `YouXam/ucloud`、`Linear1024/dsh-bupt-ucloud` 与 `Yokumii/bupt-api-collected` 的核心能力。
 
-## 功能与入口
+## 核心功能
 
-| 入口 | 可以做什么 |
+| 模块 | 能力说明 |
 | --- | --- |
-| 左上角菜单 | 在学校账号侧栏查看移动教务与教学云各自的登录状态、最近同步结果和登录管理入口。 |
-| 课表 | 空课表页可点「从教务同步课表」，登录移动教务后读取本人的本学期课程。再次进入应用时，自动更新会按 12 小时间隔检查。也可手动更新、关闭自动更新、从文件导入或导出 `.ics`。 |
-| 日程 | 「今天」汇总下一节课、考试、作业截止、日程冲突和空档。「空档找教室」可查询西土城或沙河当天的空教室，并把选定时段加入自习计划。 |
-| 校园生活 → 教务查询 | 查看考试、学期成绩和教学周。同步考试时会更新日程，新增考试默认提前 60 分钟提醒。 |
-| 作业 | 同步教学云未完成的作业、测验和问卷。「我的课程」可按课程查看提交状态。作业详情支持预览或保存附件，对教学云允许提交的个人作业可选择本机文件、确认提交并查询结果。 |
-| 账本与运动 | 「预算与固定支出」统计日常开销、设置月预算和每月提醒。「运动与训练」记录运动、设置每周目标并把训练计划加入日程。 |
+| **今日（Today）** | 汇总下一节课、正在进行的教学云课程（`goingSite`）、24 小时紧急作业分诊、考试倒计时、日程冲突检测与课间空档。 |
+| **课表（Timetable）** | 移动教务默认课表模式同步（兼容 `courses[]` 与周日优先 `item[0..6]` + `classTime` 双格式）、日期周次互证、R8 已有数据保护、周视图 / 列表视图及 RFC 5545 `.ics` 导出。 |
+| **待办与教学云（Todo / UCloud）** | 未完成作业/测验/问卷同步、反向搜课、有界过期详情补查、全课程作业巡检（`worksPatrol`）、作业四路详情聚合、安全流式附件下载、以及带二次确认与 `Unknown` 态回查保护的作业提交流程（R7）。 |
+| **校园生活（Life）** | 教务考试与学期成绩/GPA 查询、西土城/沙河空教室归一化查询与自习加日程、日常账本（支持 UTF-8 / GBK CSV 导入）、月度预算与固定支出、运动训练记录与周目标。 |
+| **我的（Me）** | 移动教务与教学云双账号状态与会话管理、节流冷却与北京自然日配额状态、隐私安全设置与工具入口。 |
+| **Edge Gateway & Agent（`packages/`）** | 统一聚合教务与教学云接口（Cookie `sid` + Basic Auth 双认证、D1 AES-256-GCM 静态加密且零明文密码落库、`/api/timetable/ics`、白名单 `/proxy/*`），并提供 13 个校园 Agent 工具与 5 分钟验证码接管机制。 |
 
-v1.3.3 按教务默认课表模式查询，兼容按星期和时段分组的课程，并用实际日期核对周次。页首周次滞后时，日期能够证实所查询的周次即可继续同步。教务确实返回其他周次时，已有课表和上次成功时间会保留。
+## 仓库目录结构
 
-教务记录有缺项时，空课表可先显示能够确认的课程，已有课表则会保留目前的数据。
-
-## 登录与同步
-
-- 教学云优先使用北邮统一认证的二维码。可以用另一台设备扫码，也可以在同一台手机上使用系统截图，再从扫码工具的相册选取截图。二维码裁切或未显示时，可用「完整页」缩放、点「加载扫码页」重试，或改用「密码登录」。
-- 教学云会话保存在本机，应用重启后可复用，过期时会尝试续期。重新登录同一个账号后可继续当前草稿。提交前会显示账号并要求确认，提交结果不明时可回查状态。
-- 作业的未完成列表批量同步沿用应用本地的 30 分钟间隔和每日 6 次上限。登录、取消登录和切换账号可单独操作，额度在发起列表请求时才记录。
-- 校园在线功能使用个人北邮账号与学校服务。若教务连接超时，可确认校园网或校园 VPN 是否可用。
-
-## 构建与安装
-
-使用 Windows PowerShell、JDK 17 或更新版本、Python 3，以及 Android SDK Platform、Build Tools 和 Command-line Tools（latest）。构建脚本从 `JAVA_HOME` 与 `ANDROID_HOME` 等位置查找工具。准备本地 v1.1.0 原始 APK，脚本会核对它的 SHA-256。
-
-```powershell
-.\rebuild.ps1 -BaseApk 'C:\path\BUPTLife-1.1.0.apk' -Preview
+```text
+BUPT_Life/
+├── android/                        # v2.0 独立多模块 Android 工程（Kotlin + Jetpack Compose）
+│   ├── app/                        # 5-Tab Compose 客户端（暖纸张/赤陶配色与原版吉祥物资源）
+│   ├── core/model/                 # 纯 JVM 领域模型、AgendaBuilder、GPA 规则与预览种子数据
+│   ├── core/designsystem/          # Material 3 暖纸张主题、12 色课表色板与通用组件
+│   ├── core/common/                # 统一错误模型 CampusResult、敏感凭据脱敏与域名/SSRF 守卫
+│   ├── core/campus/                # 教务（JWGL）与教学云（UCloud）原生协议栈、同步与提交状态机
+│   └── core/importer/              # RFC 5545 ICS 导出器与 UTF-8/GBK 账单 CSV 导入器
+├── packages/                       # TypeScript Edge Gateway 与 13-Tool Agent
+│   ├── campus-core/                # 共享 JWGL / UCloud 协议与错误模型
+│   ├── gateway/                    # Cloudflare Worker 路由、D1 Schema 与 AES-256-GCM 存储
+│   └── agent-mcp/                  # 13 个校园 Agent 工具定义与执行器
+├── docs/refactor/                  # v2.0 完整重构设计文档（架构、前端、后端、算法、安全）
+├── scripts/                        # Windows 本地 Gradle 初始化、编译与模拟器预览脚本
+├── src/ · stubs/ · tools/          # v1.3.3 历史扩展基线（留作对照）
+├── README.md                       # 项目说明
+└── AGENTS.md                       # 仓库架构与协作开发指南
 ```
 
-把生成的 `dist/BUPTLife-1.3.3-preview.apk` 安装到 Android 手机或模拟器，打开「BUPT生活（预览）」。预览版使用单独的应用 ID 和本机构建时产生的签名，可与 v1.1.0 共存，各自保存数据。用 `-PreviewKeystore` 可为 `-Preview` 指定已有的本地预览密钥库，沿用已安装预览版的签名。
+## 完整设计文档
 
-省略 `-Preview` 会输出原应用 ID 的未签名包。要覆盖安装原版，请使用 `-Keystore` 和 `-KeyAlias` 提供原签名密钥。脚本会在签名后核对证书。
+详见 [`docs/refactor/`](docs/refactor/)：
 
-## 自查
+1. [00-架构总览与功能整合矩阵.md](docs/refactor/00-架构总览与功能整合矩阵.md)
+2. [01-技术栈选型与工程框架设计.md](docs/refactor/01-技术栈选型与工程框架设计.md)
+3. [02-前端架构与UI_UX完整设计.md](docs/refactor/02-前端架构与UI_UX完整设计.md)
+4. [03-后端服务架构与全量接口规格.md](docs/refactor/03-后端服务架构与全量接口规格.md)
+5. [04-核心后端与客户端算法详设.md](docs/refactor/04-核心后端与客户端算法详设.md)
+6. [05-安全隐私架构、测试体系与重构实施路线图.md](docs/refactor/05-安全隐私架构、测试体系与重构实施路线图.md)
+
+## 快速构建与预览
+
+### 环境要求
+- Windows PowerShell、JDK 17 或 21、Android SDK（Platform 36 / Build Tools 36.0.0）
+- Node.js 24+（原生运行 `packages/` 下的 TypeScript 模块）
+
+### Android 编译与模拟器预览
 
 ```powershell
-.\checks\run-offline.ps1
+# 1. 初始化 Gradle Wrapper（默认缓存至 D:\BUPT_Life_Cache\gradle）
+.\scripts\setup-gradle.ps1
+
+# 2. 编译所有核心模块并打包 mockDebug 预览 APK
+.\scripts\build-android.ps1
+
+# 3. 启动本地模拟器安装并预览界面
+.\scripts\preview-emulator.ps1
 ```
 
-首次运行会准备固定版本的 `org.json` 测试依赖。离线机器可以用 `-JsonJar` 指定已有的 `json-20240303.jar`。检查覆盖教学周和课表解析、考试合并、空教室、作业、附件、日历导出、账本与运动数据。构建另行检查认证回跳、DEX 入口、APK 版本及签名。
+## 安全与隐私原则
 
-已在 Android 9 模拟器安装和运行 v1.3.3，验证启动、学校账号侧栏以及空课表进入教务登录。使用模拟教务响应验证了应用回到前台后自动读取、保存课表并刷新界面。
-
-构建时加上 `-CheckQrViewport`，可用 Node.js 与本机 Chrome 或 Edge 检查模拟认证页在不同手机视口下的二维码显示。真实账号、学校实际返回的数据和系统通知投递仍待联调。功能验收见[任务书](任务书.md)。
+- 校园账号与会话仅保存在用户端受保护存储或网关静态 AES-256-GCM 密文中，**零明文密码落库**。
+- 所有网络出口受校内域名白名单与私网/环回 SSRF 守卫约束，日志默认脱敏 Bearer / Ticket / Cookie / Password。
+- 作业提交强制二次确认，网络超时进入 `Unknown` 状态时禁止盲目二次提交，须先回查服务端状态（R7）。
+- 课表同步具备日期周次互证与空响应保护，不破坏已有本地课表数据（R8）。
 
 ## 参考项目
 
-- 教学云课程和作业接口参考 [Linear1024/dsh-bupt-ucloud](https://github.com/Linear1024/dsh-bupt-ucloud)。
-- 移动教务及教学云接口参考 [Yokumii/bupt-api-collected](https://github.com/Yokumii/bupt-api-collected)。
-- 移动教务课表字段还参考了 [Nemoyuzx/WTS-bupt-unOfficial-mcp](https://github.com/Nemoyuzx/WTS-bupt-unOfficial-mcp)。
+- [YouXam/ucloud](https://github.com/YouXam/ucloud) — BUPT 教学云 API 网关、反向搜课、D1 缓存与流式上传
+- [Linear1024/dsh-bupt-ucloud](https://github.com/Linear1024/dsh-bupt-ucloud) — 教学云 AI Agent 工具集、24h 分诊、全课程巡检与验证码接管
+- [Yokumii/bupt-api-collected](https://github.com/Yokumii/bupt-api-collected) — 教务与教学云聚合网关、`goingSite`、`ics` 导出与空教室归一化
+- [Nemoyuzx/WTS-bupt-unOfficial-mcp](https://github.com/Nemoyuzx/WTS-bupt-unOfficial-mcp) — 移动教务课表字段参考

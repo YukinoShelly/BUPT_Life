@@ -1,26 +1,51 @@
 # AGENTS.md
 
+本文件面向协作者与 AI 开发代理，说明 **BUPT Life v2.0** 仓库的模块边界、设计规范与安全红线。
+
 ## 代码导航
 
-- `src/com/mokui/buplife/campus/` 负责移动教务、考试、空教室和个人课表。
-- `src/com/mokui/buplife/homework/` 负责统一认证、教学云课程、附件和作业。
-- `src/com/mokui/buplife/life/` 负责日程与学校账号侧栏，`src/com/mokui/buplife/personal/` 负责预算与运动。
-- `stubs/` 保存原应用类的编译签名。运行时由原 APK 提供对应实现。
-- `tools/IntegrateDex.java` 接入原 APK 的正常入口，`tools/repack_apk.py` 处理打包与清单版本。
+### 1. Android 原生工程（`android/`）
+- `android/app/`：Jetpack Compose 5-Tab 主应用（`today` / `timetable` / `todo` / `life` / `me`），沿用原版暖纸张/赤陶配色与 `mascot_avatar.png`、`mascot_ledger.png`、`ic_launcher` 资源。
+- `android/core/model/`：纯 JVM 领域模型（`CampusModels.kt`）、聚合日程构建（`AgendaBuilder.kt`）与预览数据（`MockCampusSeed.kt`）。
+- `android/core/designsystem/`：Material 3 主题（`BlTheme.kt`）、WCAG AA 12 色课表色板与通用组件（`BlComponents.kt`）。
+- `android/core/common/`：封闭错误结果 `CampusResult`、敏感信息脱敏 `Redactor`、校内域名白名单与 SSRF 拦截 `DomainGuard`。
+- `android/core/campus/`：
+  - `jwgl/`：教务加密 `JwglPassword`（RFC 8259 转义 + AES-128-ECB + 双层 Base64）、`JwglClient`（4 MB 上限 + 软会话失效单次静默重登）、`TimetableAssembler`（双格式课表归并、日期周次互证、R8 保护、考试/成绩/空教室解析）。
+  - `ucloud/`：严格 `CasTicket` 解析、`UcloudAuth`（三步 OAuth + 60s 偏移 + `Mutex` 单飞 + `sessionVersion` 栅栏）、`UcloudClient`（`goingSites`、`undoneList` 反向搜课与 ≤20 有界过期补查、`worksPatrol`、`homeworkDetail` 四路并行、白名单流式下载与 R7 `SubmissionCoordinator` 提交状态机）。
+  - `sync/`：`SyncCoordinator`（分源单飞、UCloud 30m 冷却与北京自然日 6 次配额、JWGL 12h/30m 冷却、时钟回拨防护）。
+- `android/core/importer/`：RFC 5545 `IcsExporter`（确定性 UUIDv3 + 75 字节码点安全折行）与 `LedgerCsv`（UTF-8 BOM / 严格 UTF-8 / GBK 自动嗅探）。
 
-## 构建与验证
+### 2. Edge Gateway 与 Agent（`packages/`）
+- `packages/campus-core/`：TypeScript 共享协议与错误模型（`errors.ts`、`jwgl.ts`、`ucloud.ts`）。
+- `packages/gateway/`：Cloudflare Worker 聚合网关（`app.ts`）、D1 表结构（`d1/schema.sql`）、静态 AES-256-GCM Token 存储（`storage.ts`）与 `wrangler.toml`。
+- `packages/agent-mcp/tools.ts`：13 个校园 Agent 工具（8 个 `dsh-bupt-ucloud` 工具 + `ucloud_going_site` + 4 个 `jwgl_*` 工具）、5 分钟验证码接管与无损 `jsonSafe`。
+
+### 3. 文档与脚本
+- `docs/refactor/`：v2.0 完整重构架构、UI/UX、接口、核心算法与安全规范文档（00–05）。
+- `scripts/`：`setup-gradle.ps1`、`build-android.ps1`、`preview-emulator.ps1`、`启动模拟器预览.bat`。
+- `src/`、`stubs/`、`tools/`、`rebuild.ps1`：v1.3.3 历史字节码扩展基线，仅作历史参考。
+
+## 构建指令
 
 ```powershell
-.\checks\run-offline.ps1
-.\rebuild.ps1 -BaseApk 'C:\path\BUPTLife-1.1.0.apk' -Preview
+# 编译全部 Android 核心模块并打包 mockDebug 预览包（缓存默认在 D:\BUPT_Life_Cache\gradle）
+.\scripts\build-android.ps1
+
+# 启动本地模拟器预览
+.\scripts\preview-emulator.ps1
 ```
 
-Windows 构建使用 JDK 17+、Python 3 与 Android SDK。离线检查支持 `-JsonJar` 手动指定依赖。改动扫码布局时，使用 `-CheckQrViewport` 和 Node.js、Chrome 或 Edge 运行视口检查。调整原应用入口或接口桩时，用原始 v1.1.0 APK 跑一遍完整构建。
+- Android 编译目标固定为 `compileSdk = 36`、`buildToolsVersion = "36.0.0"`、`sourceCompatibility/targetCompatibility = 17`（兼容 JDK 21）。
+- `packages/` 使用原生 ESM TypeScript，可直接由 Node 24+ 加载执行，不引入冗余重型依赖。
 
-可以在 Android 模拟器上安装同一构建的预览 APK，核对账号侧栏、空课表入口和前台触发的课表刷新。
+## 工程红线与约束
 
-## 变更范围
-
-- Java 扩展按 `--release 8` 编译。修改 `stubs/` 时核对原 APK 中的类型、字段和方法签名。
-- 登录、读取和提交的离线自查使用模拟数据。提交需由用户确认，结果不明时保留回查流程。课表同步要保护现有本地数据。
-- Git 中只提交当前实现、脚本、检查与说明。原始 APK、提取文件、生成的 APK、`build/`、`dist/`、签名材料和账号数据留在本地。记录验证结果时注明测试设备和教务数据来源。
+1. **视觉一致性**：保持原版 `BUPT 生活` 暖纸张（`#F6F2EB` / `#FFFDF8`）、深咖卡片（`#26231E`）、赤陶强调（`#D86645`）与鼠尾草绿（`#3F7F60`）风格及原版吉祥物/图标资源。
+2. **协议与写入安全（R1–R9）**：
+   - 不捏造未验证的校园接口；下载与 `/proxy/*` 严格校内域名白名单 + 私网 SSRF 防护。
+   - 作业提交（R7）必须经过用户二次确认；`Unknown` 态在服务端状态核实前禁止直接重发提交。
+   - 课表同步（R8）不得用空结果或错位周次/学期数据覆盖已有本地课表。
+   - 网关 D1 仅存加盐哈希与 AES-256-GCM 加密会话，严禁存储明文密码。
+3. **仓库卫生**：
+   - 仅提交项目源码、文档与构建配置；`local.properties`、APK、`build/`、`dist/`、密钥库、日志与账号凭据绝不入库。
+   - 提交历史遵循 Conventional Commits 规范。
