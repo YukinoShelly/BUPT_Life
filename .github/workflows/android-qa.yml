@@ -37,3 +37,17 @@ jobs:
           name: bupt-life-v2-mock-debug-apk
           path: android/app/build/outputs/apk/mock/debug/app-mock-debug.apk
           retention-days: 14
+
+  gateway-and-agent-qa:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run Gateway and 13-Tool Agent positive/negative tests
+        run: node --test packages/tests/gateway-and-agent.test.ts
